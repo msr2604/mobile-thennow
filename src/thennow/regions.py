@@ -44,14 +44,13 @@ def grid(a: bytes, b: bytes) -> Grid:
     cols, rows = -(-wa // BLOCK), -(-ha // BLOCK)
     step = media.PIXEL_STEP
     hit = f"if(gte(val\\,{step})\\,255\\,0)"
-    # Never turn colour into grey here: ffmpeg 6 and older write black as 16 then, and every
-    # block of two equal pictures differs. The three planes are taken out as they are, and a
-    # pixel counts when it counts in any of them. Padded while still RGB, where black is 0.
-    pad = f"format=gbrp,pad={cols * BLOCK}:{rows * BLOCK}"
-    chain = (f"[0]{pad}[x];[1]{pad}[y];[x][y]blend=all_mode=difference,"
+    # ffmpeg says for each pixel whether it differs, in any of the three colours; the blocks
+    # are counted here. Builds of ffmpeg disagree on what black is in a grey picture (0, or 16
+    # on GitHub's Linux), so nothing is converted or averaged there, and a pixel is read as
+    # nearer black or nearer white, never by its exact value.
+    chain = (f"[0]format=gbrp[x];[1]format=gbrp[y];[x][y]blend=all_mode=difference,"
              f"lutrgb=r='{hit}':g='{hit}':b='{hit}',extractplanes=r+g+b[r][g][b];"
-             f"[r][g]blend=all_mode=lighten[rg];[rg][b]blend=all_mode=lighten,"
-             f"scale={cols}:{rows}:flags=area")
+             f"[r][g]blend=all_mode=lighten[rg];[rg][b]blend=all_mode=lighten")
     with tempfile.TemporaryDirectory(prefix="thennow-") as tmp:
         pa, pb = Path(tmp) / "a.png", Path(tmp) / "b.png"
         pa.write_bytes(a)
@@ -60,11 +59,26 @@ def grid(a: bytes, b: bytes) -> Grid:
                                str(pb), "-filter_complex", chain, "-frames:v", "1",
                                "-f", "rawvideo", "-pix_fmt", "gray", "-"],
                               capture_output=True, check=False)
-    if done.returncode or len(done.stdout) != cols * rows:
+    if done.returncode or len(done.stdout) != wa * ha:
         raise ValueError(f"ffmpeg could not compare two screenshots: {done.stderr[-200:]!r}")
-    per = BLOCK * BLOCK
-    counts = tuple(round(v * per / 255) for v in done.stdout)
-    return Grid(cols, rows, wa, ha, counts)
+    return Grid(cols, rows, wa, ha, _count(done.stdout, wa, ha, cols, rows))
+
+
+_WHITE = bytes(int(v > 127) for v in range(256))
+
+
+def _count(picture: bytes, width: int, height: int, cols: int, rows: int) -> tuple[int, ...]:
+    """How many pixels of a black and white picture are white, block by block."""
+    white = picture.translate(_WHITE)
+    counts = [0] * (cols * rows)
+    for y in range(height):
+        line = white[y * width:(y + 1) * width]
+        if 1 not in line:
+            continue
+        at = y // BLOCK * cols
+        for col in range(cols):
+            counts[at + col] += line.count(1, col * BLOCK, (col + 1) * BLOCK)
+    return tuple(counts)
 
 
 def mask(noise: Grid) -> set[int]:

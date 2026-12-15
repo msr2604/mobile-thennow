@@ -390,6 +390,7 @@ class Explorer:
             except LLMError as err:
                 return gave(f"the model gave no answer: {err}")
             except ConfigError as err:
+                calls -= 1                          # there was no model to ask
                 self.budget[0] = 0                  # the same for every screen: stop asking
                 return gave(str(err))
             move = answer.get("move")

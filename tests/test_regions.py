@@ -162,3 +162,11 @@ def test_a_picture_that_is_no_multiple_of_a_block_has_clean_edges(
     monkeypatch.setattr(f"{__name__}.W", 330)
     monkeypatch.setattr(f"{__name__}.H", 650)
     assert set(regions.grid(png(BUTTON), png(BUTTON)).counts) == {0}
+
+
+def test_black_is_black_whatever_number_stands_for_it() -> None:
+    """GitHub's Linux gives 16 to 235 where a Mac gives 0 to 255."""
+    full = bytes([0] * 20 + [255] * 12) * 16               # 32 x 16: 12 white at the right
+    narrow = bytes([16] * 20 + [235] * 12) * 16
+    assert regions._count(full, 32, 16, 2, 1) == (0, 192)
+    assert regions._count(narrow, 32, 16, 2, 1) == (0, 192)

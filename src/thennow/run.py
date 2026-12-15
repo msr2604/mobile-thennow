@@ -99,6 +99,7 @@ class Recorder:
         digest = hashlib.sha256("\0".join(self.build_args).encode()).hexdigest()
         self.build_tag = f"-{digest[:8]}" if self.build_args else ""
         self.budget = [MAX_CALLS]             # model calls left in this run
+        self.calls = 0                        # and those made
         self.lost = 0                         # things the device failed on, in a row
         self.trouble = ""                     # what it said the last time
         self.broken: set[str] = set()         # screens whose saved path failed in this run
@@ -150,7 +151,7 @@ class Recorder:
             run.seconds["record"] = round(time.monotonic() - t, 1)
         finally:
             self._put_away(device, run.app)
-        run.model_calls = MAX_CALLS - self.budget[0]
+        run.model_calls = self.calls
         return self._wrap_up(run, folder, started)
 
     def _wrap_up(self, run: Run, folder: Path, started: float) -> tuple[Run, Path]:
@@ -204,7 +205,7 @@ class Recorder:
                 _keep(journey, "after_raw", taken.video)
         finally:
             self._put_away(device, run.app)
-        run.model_calls = MAX_CALLS - self.budget[0]
+        run.model_calls = self.calls
         return self._wrap_up(run, folder, started)
 
     # ---- what to record --------------------------------------------------------------
@@ -221,6 +222,7 @@ class Recorder:
             self.log(f"Claude did not read the change: {err}")
             plan.missing(report, str(err))
             return
+        self.calls += 1
         plan.merge(report, reading, finder.CAP)
         named = ", ".join(s.name + (" (needs an account)" if s.scope == "sign_in" else "")
                           for s in reading.screens)
@@ -657,6 +659,7 @@ class Recorder:
                  + (f", may start on {', '.join(usable)}" if usable else "")
                  + f", up to {moves} moves")
         found = Explorer(self.llm, runner, self.budget).find(goal, start, moves)
+        self.calls += found.calls
         if found.steps is not None:
             found.steps = [*lead, *found.steps]
         if folder is not None:

@@ -227,6 +227,7 @@ def test_the_plan_becomes_journeys_with_their_way_there(
     calls = rec.budget[0]
     rec._second_reading(rep, "app")
     assert rec.budget[0] == calls - 1                      # it counts as a model call
+    assert rec.calls == 1
     run = type("R", (), {"notes": [], "skipped": []})()
     saved, lists = rec._plan(rep, run)
     assert (saved.name, saved.why, saved.status) == ("SavedRoute", "bigger title", NOT_COMPARED)
@@ -256,6 +257,7 @@ def test_a_run_goes_on_without_claude_and_says_so(tmp_path: Path,
         rec._second_reading(rep, "")
         assert [p.name for p in rep.picks] == ["Home"]
         assert str(error) in rep.notes[0]
+        assert rec.calls == 0
 
 
 class Phone:
@@ -306,7 +308,7 @@ def test_a_good_plan_costs_one_look_and_is_saved(tmp_path: Path) -> None:
     found: Found = rec._path(run, Journey("Saved", route=taps("Skip", "Saved")), device,
                              on(phone), {})
     assert found.steps == [Step("tap", "Skip"), Step("tap", "Saved")]
-    assert len(asked) == 1
+    assert len(asked) == rec.calls == 1
     assert "then “Saved”. The first 2 of these taps are made" in asked[0].prefix
     assert rec.ws.saved_paths()["pkg"]["Saved"] == [s.to_dict() for s in found.steps or []]
 
@@ -318,3 +320,14 @@ def test_the_explorer_takes_over_where_the_way_breaks() -> None:
     assert "The first 1 of these taps are made" in describe(goal)
     assert "as the code reads" not in describe(Goal("Saved"))
 
+
+
+def test_calls_that_had_no_model_to_go_to_are_not_counted(tmp_path: Path) -> None:
+    rec = Recorder(tmp_path / "home", tmp_path, log=lambda _m: None)
+    rec._llm = FakeLLM(lambda _r: ConfigError("not signed in"))
+    device = type("D", (), {"fresh": lambda _s, _a: None, "launch": lambda _s, _a: None})()
+    run = type("R", (), {"app": "pkg"})()
+    found = rec._path(run, Journey("Saved"), device, on(Phone("Skip")), {})
+    assert found.steps is None
+    assert rec.calls == 0
+    assert rec.budget[0] == 0                              # and no other screen is tried
