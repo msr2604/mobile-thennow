@@ -133,6 +133,7 @@ def test_a_java_command_without_a_jdk_is_not_a_jdk(tmp_path: Path,
     with pytest.raises(SetupError, match="no JDK"):
         gradle.java_home()
     monkeypatch.setattr(setup, "java_home", gradle.java_home)
+    monkeypatch.setattr(setup, "tool", lambda _n: None)
     assert "java" not in setup.look().have
     (java.parent / "javac").write_text("")                # Linux, with a real one
     assert gradle.java_home() == str(java.parent.parent)

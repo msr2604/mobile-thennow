@@ -22,6 +22,11 @@ inputs:
   build-args:
     description: When thennow builds, more arguments for the build tool, one per line.
     default: ""
+  java-version:
+    description: >-
+      When thennow builds, the JDK to build with, one the machine has (8, 11, 17, 21 or 25).
+      Empty: the job's own JAVA_HOME, for example from an earlier actions/setup-java.
+    default: "17"
   subdir:
     description: Where the app sits in the repository, if not at the top.
     default: ""
@@ -158,11 +163,21 @@ runs:
         SETUP: ${{ inputs.setup }}
         BUILD_ARGS: ${{ inputs.build-args }}
         SUBDIR: ${{ inputs.subdir }}
+        JAVA: ${{ inputs.java-version }}
+        PYTHONUNBUFFERED: "1"
         CONTROLS: ${{ inputs.controls }}
         POST: ${{ steps.check.outputs.post }}
         FAIL: ${{ inputs.fail-on-alarm }}
       run: |
         if [ -x "$RUNNER_TEMP/thennow-claude" ]; then export JOURNEY_CLAUDE="$RUNNER_TEMP/thennow-claude"; fi
+        if [ -z "$BASE_APK" ] && [ -n "$JAVA" ]; then
+          # the machine's default JDK moves on with time: name the one to build with
+          jdk="JAVA_HOME_${JAVA}_X64"
+          if [ -z "${!jdk:-}" ]; then
+            echo "::error::this machine has no JDK $JAVA: add actions/setup-java before thennow and set java-version to an empty string"; exit 1
+          fi
+          export JAVA_HOME="${!jdk}"
+        fi
         args=(run --pr "$PR" --platform android --controls "$CONTROLS" --json "$RUNNER_TEMP/thennow.json")
         if [ -n "$BASE_APK" ]; then args+=(--base-apk "$BASE_APK" --head-apk "$HEAD_APK"); fi
         if [ -n "$SETUP" ]; then args+=(--setup "$SETUP"); fi

@@ -145,3 +145,20 @@ def test_a_change_that_shows_every_time_is_kept(tmp_path: Path) -> None:
     journey, _ = _run_with(tmp_path, [blue, red, blue, blue, red])
     assert journey.status == CHANGED
     assert journey.boxes == {"0": [[32, 288, 208, 368]]}
+
+
+@pytest.mark.parametrize("colour", [(30, 0, 0), (0, 30, 0), (0, 0, 30)])
+def test_a_faint_change_in_one_colour_counts_and_black_is_no_change(
+        colour: tuple[int, int, int]) -> None:
+    black = (0, 0, W, H, (0, 0, 0))
+    assert set(regions.grid(png(black), png(black)).counts) == {0}
+    g = regions.grid(png(black), png(black, (32, 320, 48, 336, colour)))
+    assert g.hot() == {(320 // 16) * g.cols + 2}
+    assert g.counts[(320 // 16) * g.cols + 2] == 256       # the whole block, all of it
+
+
+def test_a_picture_that_is_no_multiple_of_a_block_has_clean_edges(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(f"{__name__}.W", 330)
+    monkeypatch.setattr(f"{__name__}.H", 650)
+    assert set(regions.grid(png(BUTTON), png(BUTTON)).counts) == {0}

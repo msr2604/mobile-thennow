@@ -44,10 +44,13 @@ def grid(a: bytes, b: bytes) -> Grid:
     cols, rows = -(-wa // BLOCK), -(-ha // BLOCK)
     step = media.PIXEL_STEP
     hit = f"if(gte(val\\,{step})\\,255\\,0)"
-    chain = (f"[0]format=gbrp[x];[1]format=gbrp[y];[x][y]blend=all_mode=difference,"
-             f"lutrgb=r='{hit}':g='{hit}':b='{hit}',format=gray,"
-             f"lut=y='if(gt(val\\,0)\\,255\\,0)',"
-             f"pad={cols * BLOCK}:{rows * BLOCK},"
+    # Never turn colour into grey here: ffmpeg 6 and older write black as 16 then, and every
+    # block of two equal pictures differs. The three planes are taken out as they are, and a
+    # pixel counts when it counts in any of them. Padded while still RGB, where black is 0.
+    pad = f"format=gbrp,pad={cols * BLOCK}:{rows * BLOCK}"
+    chain = (f"[0]{pad}[x];[1]{pad}[y];[x][y]blend=all_mode=difference,"
+             f"lutrgb=r='{hit}':g='{hit}':b='{hit}',extractplanes=r+g+b[r][g][b];"
+             f"[r][g]blend=all_mode=lighten[rg];[rg][b]blend=all_mode=lighten,"
              f"scale={cols}:{rows}:flags=area")
     with tempfile.TemporaryDirectory(prefix="thennow-") as tmp:
         pa, pb = Path(tmp) / "a.png", Path(tmp) / "b.png"

@@ -31,7 +31,9 @@ class Runner:
                     "RUNNER_OS": "Linux", "RUNNER_ARCH": "X64", "EVENT": "pull_request",
                     "HEAD_REPO": "me/app", "PR": "7", "POST": "true", "BASE_APK": "",
                     "HEAD_APK": "", "SETUP": "", "BUILD_ARGS": "", "SUBDIR": "",
-                    "CONTROLS": "2", "FAIL": "true"}
+                    "CONTROLS": "2", "FAIL": "true", "JAVA": "17",
+                    "JAVA_HOME": "/jdk/25", "JAVA_HOME_17_X64": "/jdk/17",
+                    "JAVA_HOME_21_X64": "/jdk/21"}
 
     def tool(self, name: str, text: str, where: Path | None = None) -> None:
         path = (where or self.tools) / name
@@ -90,6 +92,7 @@ def recorded(runner: Runner, code: int, result: str = "", **env: str
     venv = runner.temp / "thennow-venv" / "bin"
     write = f"""echo '{{"result": "{result}"}}' > "$RUNNER_TEMP/thennow.json"\n""" if result else ""
     runner.tool("thennow", 'for a in "$@"; do echo "$a"; done > "$RUNNER_TEMP/args"\n'
+                           'echo "$JAVA_HOME" > "$RUNNER_TEMP/java"\n'
                            'echo "$JOURNEY_CLAUDE" > "$RUNNER_TEMP/claude"\n'
                            f"{write}exit {code}", venv)
     runner.tool("python", 'exec /usr/bin/env python3 "$@"', venv)
@@ -117,6 +120,23 @@ def test_given_apks_and_no_posting(runner: Runner) -> None:
     _, args, _, _ = recorded(runner, 0, "changed", BASE_APK="b.apk", HEAD_APK="h.apk",
                              POST="false", FAIL="false")
     assert args[-5:] == ["--base-apk", "b.apk", "--head-apk", "h.apk", "--no-post"]
+
+
+@pytest.mark.parametrize(("env", "java"), [
+    ({}, "/jdk/17"), ({"JAVA": "21"}, "/jdk/21"),
+    ({"JAVA": ""}, "/jdk/25"),                             # the job's own choice
+    ({"BASE_APK": "b", "HEAD_APK": "h"}, "/jdk/25"),       # nothing is built: not looked at
+])
+def test_the_jdk_is_named_not_the_machines_default(runner: Runner, env: dict[str, str],
+                                                   java: str) -> None:
+    recorded(runner, 0, "changed", **env)
+    assert (runner.temp / "java").read_text().strip() == java
+
+
+def test_a_jdk_the_machine_lacks_is_said(runner: Runner) -> None:
+    done = runner.run("Record before and after", JAVA="19")
+    assert done.returncode == 1
+    assert "no JDK 19" in done.stdout
 
 
 @pytest.mark.parametrize(("code", "result", "says"), [
@@ -156,6 +176,6 @@ def test_no_input_is_pasted_into_a_script() -> None:
 def test_every_option_is_in_the_guide() -> None:
     guide = (Path(__file__).parent.parent / "docs/use/github-actions.md").read_text("utf-8")
     inputs = re.findall(r"^  ([a-z-]+):$", ACTION.split("inputs:")[1].split("outputs:")[0], re.M)
-    assert len(inputs) == 10
+    assert len(inputs) == 11
     for name in inputs:
         assert f"`{name}`" in guide, name
