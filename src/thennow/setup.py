@@ -167,6 +167,8 @@ def main(yes: bool = False, dry_run: bool = False,
         if run(_resolve(s.cmd, sdk)) != 0:
             print(f"thennow setup: this step failed: {' '.join(s.cmd)}", file=sys.stderr)
             return 1
+    if not m.avds:
+        shrink(_avd_home() / f"{AVD}.avd" / "config.ini")
     if not m.avds and AVD not in seen():
         print(f"thennow setup: the emulator {AVD} was made, but the emulator tool does not see "
               f"it: set ANDROID_AVD_HOME to the folder it is in (usually {_avd_home()})",
@@ -190,6 +192,21 @@ def _resolve(cmd: tuple[str, ...], sdk: Path) -> list[str]:
 
 def _avd_home() -> Path:
     return Path(os.environ.get("ANDROID_AVD_HOME") or Path.home() / ".android" / "avd")
+
+
+DISK = "4G"            # of storage for the emulator; a phone profile asks for 6 GB or more, and
+                       # the emulator will not start with less than that and a fifth free
+
+
+def shrink(config: Path) -> None:
+    """Give a new emulator DISK of storage. A CI machine has little free by the time the app
+    is built, and one app under test needs far less than a phone's owner."""
+    if not config.is_file():
+        return
+    kept = [line for line in config.read_text(encoding="utf-8").splitlines()
+            if not line.replace(" ", "").startswith("disk.dataPartition.size=")]
+    config.write_text("\n".join([*kept, f"disk.dataPartition.size={DISK}"]) + "\n",
+                      encoding="utf-8")
 
 
 def _run(cmd: Sequence[str], sdk: Path) -> int:

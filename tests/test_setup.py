@@ -121,6 +121,31 @@ def test_the_emulator_is_made_where_the_emulator_tool_looks(
     assert (tmp_path / "got").read_text().startswith(str(tmp_path / "mine"))
 
 
+def test_a_new_emulator_asks_for_little_storage(tmp_path: Path,
+                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ANDROID_AVD_HOME", str(tmp_path))
+    monkeypatch.setattr(setup, "look", lambda: Machine("Linux", False, Path("/sdk"), READY,
+                                                       parts(False)))
+    config = tmp_path / f"{AVD}.avd" / "config.ini"
+    config.parent.mkdir()
+    config.write_text("hw.ramSize=2G\ndisk.dataPartition.size = 6442450944\n")
+    assert setup.main(yes=True, runner=record([], 0), seen=lambda: [AVD]) == 0
+    assert config.read_text() == f"hw.ramSize=2G\ndisk.dataPartition.size={setup.DISK}\n"
+    setup.shrink(tmp_path / "none.ini")                    # made elsewhere: left alone
+
+
+def test_an_emulator_that_is_already_there_is_left_as_it_is(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ANDROID_AVD_HOME", str(tmp_path))
+    monkeypatch.setattr(setup, "look", lambda: Machine("Linux", False, Path("/sdk"), READY, {
+        "emulator"}, [AVD]))
+    config = tmp_path / f"{AVD}.avd" / "config.ini"
+    config.parent.mkdir()
+    config.write_text("disk.dataPartition.size=6G\n")
+    assert setup.main(yes=True, runner=record([], 0)) == 0
+    assert config.read_text() == "disk.dataPartition.size=6G\n"
+
+
 def test_a_java_command_without_a_jdk_is_not_a_jdk(tmp_path: Path,
                                                    monkeypatch: pytest.MonkeyPatch) -> None:
     """macOS always has a `java` that only offers to install one."""

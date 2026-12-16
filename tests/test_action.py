@@ -30,7 +30,8 @@ class Runner:
                     "GITHUB_WORKSPACE": str(tmp_path), "GITHUB_REPOSITORY": "me/app",
                     "RUNNER_OS": "Linux", "RUNNER_ARCH": "X64", "EVENT": "pull_request",
                     "HEAD_REPO": "me/app", "PR": "7", "POST": "true", "BASE_APK": "",
-                    "HEAD_APK": "", "HAS_CLAUDE": "true", "SETUP": "", "BUILD_ARGS": "", "SUBDIR": "",
+                    "HEAD_APK": "", "HAS_CLAUDE": "true", "SETUP": "",
+                    "BUILD_ARGS": "", "SUBDIR": "",
                     "CONTROLS": "2", "FAIL": "true", "JAVA": "17",
                     "JAVA_HOME": "/jdk/25", "JAVA_HOME_17_X64": "/jdk/17",
                     "JAVA_HOME_21_X64": "/jdk/21"}

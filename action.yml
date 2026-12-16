@@ -132,6 +132,7 @@ runs:
         echo "::group::thennow setup"
         "$RUNNER_TEMP/thennow-venv/bin/thennow" setup --yes
         echo "::endgroup::"
+        df -h "$HOME" /mnt 2>/dev/null || true
 
     - name: Install Claude Code
       if: inputs.claude-token != ''
