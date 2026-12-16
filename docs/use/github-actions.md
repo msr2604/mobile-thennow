@@ -118,6 +118,9 @@ The full report is always kept as the `thennow-report-<job>` artifact, for 7 day
 ## Good to know
 
 - Your app must work signed out: thennow never signs in.
+- GitHub's machine has little free disk. When there are less than 25 GB, thennow removes tools
+  a mobile build does not use (CodeQL, Haskell, Swift, .NET, PowerShell, Azure's). If a later
+  step of the same job needs one of them, run it in a job of its own.
 - At most 5 screens of one pull request are recorded. The others are named.
 - Pull requests from forks get a read-only token and no secrets: they are recorded without
   Claude and without a comment, and the report is an artifact.

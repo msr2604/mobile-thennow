@@ -90,6 +90,21 @@ runs:
         fi
         echo "post=$POST" >> "$GITHUB_OUTPUT"
 
+    # The emulator starts only with 7.4 GB free, and two builds need room too. GitHub's machine
+    # has about 9 GB left of 72: the rest is tools for every kind of project.
+    - name: Make room on GitHub's machine
+      shell: bash
+      run: |
+        left() { df -Pk / | awk 'END { print int($4 / 1048576) }'; }
+        echo "$(left) GB free"
+        if [ "$RUNNER_ENVIRONMENT" = "github-hosted" ]; then
+          for tools in /opt/hostedtoolcache/CodeQL /usr/local/.ghcup /opt/ghc /usr/share/swift \
+                       /usr/share/dotnet /usr/local/share/powershell /opt/az; do
+            if [ "$(left)" -ge 25 ]; then break; fi
+            if [ -d "$tools" ]; then sudo rm -rf "$tools"; echo "removed $tools: $(left) GB free"; fi
+          done
+        fi
+
     # thennow's own Python: the job's `python` stays what it was
     - uses: actions/setup-python@v7
       id: python
@@ -132,7 +147,6 @@ runs:
         echo "::group::thennow setup"
         "$RUNNER_TEMP/thennow-venv/bin/thennow" setup --yes
         echo "::endgroup::"
-        df -h "$HOME" /mnt 2>/dev/null || true
 
     - name: Install Claude Code
       if: inputs.claude-token != ''

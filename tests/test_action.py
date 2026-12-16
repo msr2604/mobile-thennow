@@ -93,6 +93,32 @@ def test_an_empty_token_is_said_and_stops_nothing(runner: Runner) -> None:
     assert "::warning::claude-token is empty" in done.stdout
 
 
+def test_room_is_made_only_when_short_and_only_on_githubs_machine(runner: Runner) -> None:
+    text = script("Make room on GitHub's machine")
+    folders = re.findall(r"(/(?:opt|usr)/[^ ;]+)", text)
+    assert len(folders) == 7
+    assert not [f for f in folders if re.search(r"android|java|jvm|node|python|flutter", f, re.I)]
+    machine = runner.temp / "machine"
+    for folder in folders[1:]:                             # the first is not on this machine
+        (machine / folder[1:]).mkdir(parents=True)
+    text = re.sub(r"(?<= )/(?=(?:opt|usr)/)", f"{machine}/", text)
+    # `df`: some GB at the start, and 10 more after each removal
+    runner.tool("sudo", 'echo "$3" >> "$RUNNER_TEMP/gone"; "$@"')
+    runner.tool("df", 'n=$(cat "$RUNNER_TEMP/gone" 2>/dev/null | wc -l)\necho Filesystem\n'
+                      'echo "/dev/root 1 1 $(( (START + n * 10) * 1048576 )) 88% /"')
+
+    def gone(where: str, start: int) -> list[str]:
+        ran = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", text], capture_output=True,
+                             text=True, check=False,
+                             env=runner.env | {"RUNNER_ENVIRONMENT": where, "START": str(start)})
+        assert ran.returncode == 0, ran.stderr
+        return [f for f in folders[1:] if not (machine / f[1:]).exists()]
+
+    assert gone("self-hosted", 9) == []                    # somebody's own machine
+    assert gone("github-hosted", 60) == []                 # room enough
+    assert gone("github-hosted", 9) == folders[1:3]        # 9, 19, 29: and no more
+
+
 # ---- the run ----------------------------------------------------------------------
 def recorded(runner: Runner, code: int, result: str = "", **env: str
              ) -> tuple[int, list[str], str, str]:
