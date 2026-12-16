@@ -67,6 +67,7 @@ runs:
         POST: ${{ inputs.post }}
         BASE_APK: ${{ inputs.base-apk }}
         HEAD_APK: ${{ inputs.head-apk }}
+        HAS_CLAUDE: ${{ inputs.claude-token != '' }}
       run: |
         stop() { echo "::error::$1"; exit 1; }
         [ "$RUNNER_OS" = "Linux" ] && [ "$RUNNER_ARCH" = "X64" ] ||
@@ -83,6 +84,9 @@ runs:
         if [ "$POST" = "true" ] && [ "$EVENT" = "pull_request" ] && [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then
           echo "::notice::a pull request from a fork gets a read-only token: thennow keeps its report as an artifact and does not comment"
           POST=false
+        fi
+        if [ "$HAS_CLAUDE" != "true" ]; then
+          echo "::warning::claude-token is empty (no such secret, or one saved without a value): Claude cannot read this change, and only the first screen and screens with saved directions are reached"
         fi
         echo "post=$POST" >> "$GITHUB_OUTPUT"
 

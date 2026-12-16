@@ -72,7 +72,7 @@ where the plan does not hold. It needs a Claude Code token:
 
 1. On your laptop: `claude setup-token`
 2. In the repo: Settings > Secrets and variables > Actions > New secret,
-   name `CLAUDE_CODE_OAUTH_TOKEN`.
+   name `CLAUDE_CODE_OAUTH_TOKEN`. Paste it as one line.
 
 Claude can only read the source (no commands, no other files) and choose taps in the app.
 

@@ -30,7 +30,7 @@ class Runner:
                     "GITHUB_WORKSPACE": str(tmp_path), "GITHUB_REPOSITORY": "me/app",
                     "RUNNER_OS": "Linux", "RUNNER_ARCH": "X64", "EVENT": "pull_request",
                     "HEAD_REPO": "me/app", "PR": "7", "POST": "true", "BASE_APK": "",
-                    "HEAD_APK": "", "SETUP": "", "BUILD_ARGS": "", "SUBDIR": "",
+                    "HEAD_APK": "", "HAS_CLAUDE": "true", "SETUP": "", "BUILD_ARGS": "", "SUBDIR": "",
                     "CONTROLS": "2", "FAIL": "true", "JAVA": "17",
                     "JAVA_HOME": "/jdk/25", "JAVA_HOME_17_X64": "/jdk/17",
                     "JAVA_HOME_21_X64": "/jdk/21"}
@@ -82,6 +82,14 @@ def test_a_fork_is_recorded_but_not_posted(runner: Runner, env: dict[str, str],
     done = runner.run("Check the runner", **env)
     assert done.returncode == 0, done.stdout + done.stderr
     assert runner.output.read_text() == f"post={post}\n"
+
+
+def test_an_empty_token_is_said_and_stops_nothing(runner: Runner) -> None:
+    """A secret saved without a value looks like any other in GitHub's list."""
+    assert "::warning::" not in runner.run("Check the runner").stdout
+    done = runner.run("Check the runner", HAS_CLAUDE="false")
+    assert done.returncode == 0
+    assert "::warning::claude-token is empty" in done.stdout
 
 
 # ---- the run ----------------------------------------------------------------------
