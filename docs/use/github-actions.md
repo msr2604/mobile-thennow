@@ -84,8 +84,8 @@ change", because nobody read the change.
 
 - Public repos: free.
 - Private repos: GitHub's monthly free minutes, then about 1 cent a minute on Linux.
-- How long a run takes on GitHub is not measured yet. Expect two builds of your app, and
-  then about 2 minutes a screen. The next push to the same pull request is faster: its base
+- A run takes about 2 minutes to set up, two builds of your app, and then about 2 minutes a
+  screen (measured on a Mac; on GitHub only with a tiny sample app so far). The next push to the same pull request is faster: its base
   build and its directions are kept.
 - The AI uses your Claude plan: one call to read the change, then a few for each screen, and
   never more than 40 a run.
