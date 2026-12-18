@@ -25,4 +25,4 @@ jobs:
         if: steps.base.outputs.there == 'true'
         with:
           subdir: examples/hello
-          claude-token: ${{ secrets.CLAUDE_CODE_OAUTH_2 }}
+          claude-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
