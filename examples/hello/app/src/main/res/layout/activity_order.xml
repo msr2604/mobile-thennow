@@ -112,11 +112,11 @@
             android:id="@+id/place_order"
             android:layout_width="match_parent"
             android:layout_height="48dp"
-            android:background="@drawable/button_plain"
+            android:background="@color/leaf"
             android:stateListAnimator="@null"
             android:text="@string/place_order"
             android:textAllCaps="false"
-            android:textColor="@color/ink"
+            android:textColor="#FFFFFF"
             android:textSize="15sp" />
     </LinearLayout>
 </LinearLayout>

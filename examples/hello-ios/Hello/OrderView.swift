@@ -20,7 +20,8 @@ struct OrderView: View {
                 placed = true
             }
             .buttonStyle(.borderedProminent)
-            .tint(.brown)
+            .controlSize(.large)
+            .tint(.green)
 
             if placed {
                 Text("Thanks! Your coffee is on its way.")
