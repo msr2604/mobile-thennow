@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from journey_core.screen import Element
 from journey_core.testing import FakeLLM
 from mobile_screen_graph import SetupError
 
@@ -16,7 +17,7 @@ from thennow import gitio, regions, sample, verdict
 from thennow.arrival import Judge, code_of
 from thennow.build import flutter, gradle, xcode
 from thennow.device import ios
-from thennow.reach import Explorer, Goal, Runner, Step
+from thennow.reach import Explorer, Goal, Runner, Step, StepFailed
 from thennow.run import Recorder
 from thennow.session import Session
 from thennow.verdict import NOT_COMPARED, NOT_SHOWN, SAME, Journey, Run, outcome
@@ -338,3 +339,38 @@ def test_an_app_clip_or_watch_app_beside_the_app_is_not_taken_for_it(tmp_path: P
         app.mkdir()
         (app / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": name, **more}))
     assert xcode.app_in(tmp_path, "scheme", 1.0).bundle_id == "Phone"
+
+
+class Boxed(FakePhone):
+    """A message box comes over the home screen, late."""
+
+    def __init__(self, *buttons: str) -> None:
+        super().__init__()
+        self.box = buttons
+
+    def elements(self) -> tuple[Element, ...]:
+        return tuple(Element(n, "Button", text=t, clickable=True,
+                             bounds=(0, 100 * n, 500, 100 * n + 90))
+                     for n, t in enumerate(self.box)) or super().elements()
+
+    def tap(self, x: int, y: int) -> None:
+        if self.box:
+            self.taps.append((x, y))
+            self.box = ()
+        else:
+            super().tap(x, y)
+
+
+def test_a_box_that_comes_late_is_put_away_once() -> None:
+    clock, phone = Clock(), Boxed("OK")
+    Runner(phone, sleep=clock.sleep, clock=clock).run(Step("tap", "Saved"))
+    assert phone.screen == "saved"
+
+
+@pytest.mark.parametrize("buttons", [("OK", "Cancel"), ("I agree",), ("Allow",), ("Delete all",),
+                                     ("OK", "a", "b", "c")])
+def test_a_box_that_asks_something_is_left_alone(buttons: tuple[str, ...]) -> None:
+    clock, phone = Clock(), Boxed(*buttons)
+    with pytest.raises(StepFailed):
+        Runner(phone, sleep=clock.sleep, clock=clock).run(Step("tap", "Saved"))
+    assert not phone.taps

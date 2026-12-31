@@ -27,6 +27,10 @@ WAIT_SECONDS = slow.wait(10.0)  # for an element to appear (wait, never sleep)
 SETTLE_SECONDS = slow.wait(6.0)  # for the screen to stop changing
 BUSY_SECONDS = slow.wait(20.0)   # ... and this much more while a busy indicator still shows
 STILL_SECONDS = 1.0             # unchanged this long counts as settled (late cards load)
+POPUP_SECONDS = 4.0             # a step's target is missing for this long: is a box over it?
+POPUP_BUTTONS = 3               # at most, on a message box
+_SEEN = re.compile(r"ok(?:ay)?|got it|close|dismiss|not now|(?:maybe )?later|skip|no,? thanks|"
+                   r"cancel", re.I)
 OPEN_ASK_SECONDS = 3.0          # for iOS to ask "Open in …?" after a link
 MAX_STEPS = 10                  # explorer moves for one screen, at most
 MIN_STEPS = 4                   # ... and at least, while the run's budget lasts
@@ -132,6 +136,18 @@ def matching(elements: tuple[Element, ...], step: Step) -> Element | None:
     return found[0] if found else None
 
 
+def in_the_way(obs: Observation) -> Element | None:
+    """The button that puts away a message box, when one covers the screen. Some come a
+    moment after the start (a hint, "you are offline"), so the search did not meet them and
+    a recording does. Only a box with few buttons counts, and only a button that says no
+    more than "seen" or "no"."""
+    buttons = [e for e in obs.elements if e.clickable and e.area > 0]
+    if len(buttons) > POPUP_BUTTONS:
+        return None
+    seen = [e for e in buttons if _SEEN.fullmatch(e.label.strip()) and not limits.refused(e, obs)]
+    return seen[0] if len(seen) == 1 else None
+
+
 def _at(obs: Observation, point: tuple[float, float]) -> Element | None:
     """The smallest element at a point given as a share of the screen."""
     x, y = point[0] * obs.size[0], point[1] * obs.size[1]
@@ -184,12 +200,18 @@ class Runner:
             self.phone.tap(int(step.point[0] * w), int(step.point[1] * h))
             return
         deadline = self._clock() + WAIT_SECONDS
+        patience = self._clock() + POPUP_SECONDS
         while True:
             element = matching(obs.elements, step)
             if element is not None:
                 self._may(step, element, obs)
                 self.phone.tap(*element.center)
                 return
+            if patience and self._clock() >= patience:
+                button = in_the_way(obs)
+                if button is not None:
+                    self.phone.tap(*button.center)
+                    deadline, patience = self._clock() + WAIT_SECONDS, 0.0      # only once
             if self._clock() >= deadline:
                 raise StepFailed(f"{step.says()}: not on screen after {WAIT_SECONDS:g} s")
             self._sleep(0.4)
