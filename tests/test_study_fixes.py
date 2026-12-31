@@ -13,7 +13,7 @@ from conftest import YES
 from test_recorder import Clock, FakePhone, LoadingPhone, move, runner
 from thennow import gitio, regions, sample, verdict
 from thennow.arrival import Judge, code_of
-from thennow.build import gradle, xcode
+from thennow.build import flutter, gradle, xcode
 from thennow.device import ios
 from thennow.reach import Explorer, Goal, Runner, Step
 from thennow.run import Recorder
@@ -304,3 +304,27 @@ def test_a_scroll_stops_where_it_is_told_to() -> None:
     Runner(FakePhone(), sleep=clock.sleep, clock=clock,
            drag=lambda *a: did.append(a)).run(Step("scroll"))
     assert did == [(540, 1800, 600)]
+
+
+def test_the_flutter_version_is_read_from_the_top_of_the_repository_too(tmp_path: Path) -> None:
+    root = write(tmp_path, {"ui/flutter/pubspec.yaml": "name: app\n", ".git/HEAD": "x",
+                            ".github/workflows/b.yml": 'env:\n  FLUTTER_VERSION: "3.41.6"\n'})
+    assert flutter.pinned(root / "ui/flutter")[0] == "3.41.6"
+    write(tmp_path, {".github/flutter-version": "3.47.2\n"})
+    assert flutter.pinned(root / "ui/flutter")[0] == "3.47.2"
+
+
+def test_the_watch_app_inside_is_not_built_for_the_phone(tmp_path: Path,
+                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    ran: list[list[str]] = []
+
+    def run(cmd: list[str], **_k: object) -> subprocess.CompletedProcess[str]:
+        ran.append(cmd)
+        return subprocess.CompletedProcess(cmd, 1)
+
+    (tmp_path / "App.xcodeproj").mkdir()
+    monkeypatch.setattr(xcode.subprocess, "run", run)
+    with pytest.raises(SetupError, match="build failed"):
+        xcode.build(tmp_path, tmp_path / "d", tmp_path / "log", "App")
+    assert "-sdk" not in ran[0]
+    assert "generic/platform=iOS Simulator" in ran[0]

@@ -103,7 +103,8 @@ def build(root: Path, derived: Path, log: Path, name: str = "",
     name = name or scheme(where)
     flag = "-workspace" if where.suffix == ".xcworkspace" else "-project"
     cmd = ["xcodebuild", flag, str(where), "-scheme", name, "-configuration", "Debug",
-           "-sdk", "iphonesimulator", "-destination", "generic/platform=iOS Simulator",
+           # no -sdk: it would build a watch app inside the app for the phone too, and fail
+           "-destination", "generic/platform=iOS Simulator",
            "-derivedDataPath", str(derived), "ARCHS=arm64", "ONLY_ACTIVE_ARCH=YES",
            "CODE_SIGN_IDENTITY=-", "CODE_SIGN_STYLE=Manual", "DEVELOPMENT_TEAM=",
            "PROVISIONING_PROFILE_SPECIFIER=", "COMPILER_INDEX_STORE_ENABLE=NO", *extra, "build"]

@@ -56,7 +56,7 @@ class Session:
         if self._runner is None:
             self._runner = Runner(self.device.phone,
                                   opener=lambda url: self.device.open_url(url, self.app),
-                                  drag=lambda x, y1, y2: self.device.drag(x, y1, y2))
+                                  drag=lambda x, y1, y2: self.device.drag(x, y1, y2))  # noqa: PLW0108
         return self._runner
 
     @property
