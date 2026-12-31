@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- When the explorer says it has reached a screen, a second look checks it: one more model call, which sees the screenshot and the screen's code but not the way there. Only a clear yes counts. Before, a wrong "done" was recorded, compared, and saved for later runs. Paths saved by older versions are checked the first time they are used.
+- A control screen whose saved path is broken is reported as not reached. It no longer starts a search with the model.
+
 ## 1.1.2 (2026-12-19)
 
 - A screen that shows a loading spinner is given up to 20 more seconds to finish loading before thennow calls it "moving". Apps that fetch their first data on launch (Now in Android's For you screen, for example) were reported as "not compared" instead of being compared.

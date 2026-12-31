@@ -2,8 +2,10 @@
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
+from journey_core.llm import Request
 
 from thennow.gitio import FileChange
 
@@ -29,3 +31,13 @@ def change(root: Path, rel: str, needle: str) -> FileChange:
     lines = (root / rel).read_text(encoding="utf-8").split("\n")
     number = next(n for n, line in enumerate(lines, 1) if needle in line)
     return FileChange(rel, "M", [number], [lines[number - 1] + " // old"], [lines[number - 1]])
+
+
+YES = {"shows": "the goal", "evidence": "its title", "is_goal": "yes"}
+
+
+def judged(answer: Callable[[Request], dict[str, Any] | Exception],
+           verdict: dict[str, Any] | Exception = YES) -> Callable[
+               [Request], dict[str, Any] | Exception]:
+    """A model's answers, with `verdict` for the second look at a "done" (arrival.py)."""
+    return lambda r: verdict if "is_goal" in r.schema["properties"] else answer(r)

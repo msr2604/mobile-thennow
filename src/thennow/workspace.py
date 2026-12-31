@@ -48,6 +48,7 @@ class Workspace:
         self.paths_file = paths / f"{name}.json"
         self.sign_in_file = paths / f"{name}.sign-in.json"
         self.stale_file = paths / f"{name}.stale.json"
+        self.checked_file = paths / f"{name}.checked.json"
 
     # ---- the copy ------------------------------------------------------------------
     @contextmanager
@@ -127,11 +128,22 @@ class Workspace:
         _write(self.paths_file, data)
         self._drop(self.sign_in_file, app, screen)
         self._drop(self.stale_file, app, screen)
+        self._drop(self.checked_file, app, screen)     # another way: not looked at yet
 
     def forget_path(self, app: str, screen: str) -> None:
         self._drop(self.paths_file, app, screen)
         self._drop(self.sign_in_file, app, screen)
         self._drop(self.stale_file, app, screen)
+        self._drop(self.checked_file, app, screen)
+
+    # Screens whose saved path was seen to lead to them (arrival.py), or that the user gave.
+    def checked(self, app: str, screen: str) -> bool:
+        return screen in _read(self.checked_file).get(app, {})
+
+    def note_checked(self, app: str, screen: str) -> None:
+        data = _read(self.checked_file)
+        data.setdefault(app, {})[screen] = True
+        _write(self.checked_file, data)
 
     # A saved path can go stale: it taps what the app showed that day (a live event, a
     # dated card), which is gone later. Each failed replay is counted; a path that fails

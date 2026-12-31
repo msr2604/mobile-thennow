@@ -381,6 +381,7 @@ def _path(args: argparse.Namespace) -> int:
     if not steps and not args.start:
         raise SetupError("give --steps, --open URL, --tap LABEL or --start")
     ws.save_path(args.app, args.screen, [s.to_dict() for s in steps])
+    ws.note_checked(args.app, args.screen)       # the user's own word for it
     print(f"saved: {args.screen}: " + (" -> ".join(s.says() for s in steps) or "app start"))
     return 0
 

@@ -21,6 +21,7 @@ from journey_core.screen import Element, Observation
 from mobile_screen_graph import SetupError
 
 from thennow import media, slow
+from thennow.arrival import Judge
 
 WAIT_SECONDS = slow.wait(10.0)  # for an element to appear (wait, never sleep)
 SETTLE_SECONDS = slow.wait(6.0)  # for the screen to stop changing
@@ -80,6 +81,7 @@ class Goal:
     openers: list[str] = field(default_factory=list)   # screens whose code opens it
     start: str = ""                    # the screen the search starts on, when not the first
     route: list[str] = field(default_factory=list)     # taps to it, as read in the code
+    code: str = ""                     # part of the source that draws it, for the judge
     done: int = 0                      # how many of them are already made
 
 
@@ -392,13 +394,16 @@ def listing(obs: Observation) -> str:
 
 
 class Explorer:
-    def __init__(self, llm: LLM, runner: Runner, budget: list[int], app: str = "") -> None:
+    def __init__(self, llm: LLM, runner: Runner, budget: list[int], app: str = "",
+                 judge: Judge | None = None) -> None:
         self.llm = llm
         self.runner = runner
         self.budget = budget                    # model calls left in this run, shared
         self.app = app                          # its id, to tell when it is not on screen
+        self.judge = judge                      # looks again at every "done"
 
-    def find(self, goal: Goal, start: Callable[[], None], moves: int = MAX_STEPS) -> Found:
+    def find(self, goal: Goal, start: Callable[[], None],  # noqa: PLR0915
+             moves: int = MAX_STEPS) -> Found:
         """Look for `goal` from where `start` leaves the app, in at most `moves` moves."""
         start()
         steps: list[Step] = []
@@ -412,6 +417,7 @@ class Explorer:
 
         waits = taken = 0                   # waits do not use up moves
         stuck = False                       # the last move was a wait that changed nothing
+        refused = ""                        # what the judge said about the last "done"
         while taken <= moves:
             if self.budget[0] <= 0:
                 return gave("the run's model budget is used up")
@@ -427,7 +433,8 @@ class Explorer:
                 continue
             so_far = "\n".join(f"{n}. {s.says()}" for n, s in enumerate(steps, 1)) or "none"
             request = Request(system=_SYSTEM, prefix=describe(goal),
-                              prompt=f"Moves so far:\n{so_far}\n{self._note(stuck, waits)}\n"
+                              prompt=f"Moves so far:\n{so_far}\n"
+                                     f"{self._note(stuck, waits, refused)}\n"
                                      f"On screen now:\n{listing(obs)}",
                               schema=_schema(waits < MAX_WAITS),
                               images=(obs.png,) if obs.png else ())
@@ -447,7 +454,18 @@ class Explorer:
                           "on_screen": [e.label[:40] for e in obs.elements
                                         if e.label and e.area > 0][:20]})
             if move == "done":
-                return Found(steps, "explorer", calls=calls, tried=tried)
+                if self.judge is None:
+                    return Found(steps, "explorer", calls=calls, tried=tried)
+                judged = self.judge(describe(goal), goal.code, obs, listing(obs))
+                tried.append({"judged": judged.arrived, "shows": judged.shows,
+                              "why": judged.why})
+                if judged.arrived:
+                    return Found(steps, "explorer", calls=calls, tried=tried)
+                if not judged.asked:
+                    return gave(judged.why)
+                refused = f"{judged.shows}. {judged.why}"
+                taken += 1
+                continue
             if move == "give_up":
                 return gave(str(answer.get("reason", ""))[:200],
                             needs_sign_in=bool(answer.get("needs_sign_in")))
@@ -472,9 +490,12 @@ class Explorer:
         return gave(f"not reached in {moves} moves")
 
     @staticmethod
-    def _note(stuck: bool, waits: int) -> str:
-        """Facts about waiting the model cannot see in one screenshot."""
+    def _note(stuck: bool, waits: int, refused: str = "") -> str:
+        """Facts the model cannot see in one screenshot."""
         notes = []
+        if refused:
+            notes.append(f"You said \"done\" earlier, but a second look said it was not the "
+                         f"goal: {refused} Search on; say \"done\" only on another screen.")
         if stuck:
             notes.append(f"You waited {LOADING_SECONDS:g} s and the screen did not change.")
         if waits >= MAX_WAITS:

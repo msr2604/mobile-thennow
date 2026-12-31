@@ -445,6 +445,7 @@ def controls(tmp_path: Path, report: Report) -> list[str]:
     rec = Recorder(tmp_path / "home", tmp_path, log=lambda _m: None)
     for name in ("Home", "Search", "Deep"):
         rec.ws.save_path("pkg", name, [Step("tap", name).to_dict()])
+        rec.ws.note_checked("pkg", name)
     run = run_of()
     run.app = "pkg"
     return [j.name for j in planning.controls(report, run, rec.ws, 2, rec.log)]
