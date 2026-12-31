@@ -31,8 +31,6 @@ jobs:
   hello-ios:
     runs-on: macos-latest
     timeout-minutes: 45
-    env:
-      THENNOW_SLOW: "2.5"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -41,16 +39,6 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: if git cat-file -e "$BASE:examples/hello-ios/project.yml"; then echo "there=true" >> "$GITHUB_OUTPUT"; fi
-      - name: Time a first simulator start
-        run: |
-          xcrun simctl list runtimes
-          uptime; sysctl -n hw.ncpu hw.memsize
-          ( while sleep 20; do echo "$(date +%T) $(uptime | sed 's/.*load/load/')"; done ) &
-          BEAT=$!
-          R=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; print([r["identifier"] for r in json.load(sys.stdin)["runtimes"] if r["platform"]=="iOS"][-1])')
-          U=$(xcrun simctl create probe "iPhone 17 Pro" "$R" || xcrun simctl create probe "iPhone 17" "$R")
-          date +%T; time xcrun simctl boot "$U"; time xcrun simctl bootstatus "$U" -b; date +%T
-          kill $BEAT; xcrun simctl shutdown "$U"; xcrun simctl delete "$U"
       - uses: ./
         if: steps.base.outputs.there == 'true'
         with:
