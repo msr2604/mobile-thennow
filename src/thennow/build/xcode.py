@@ -130,7 +130,8 @@ def _app(derived: Path, name: str, seconds: float) -> App:
 
 
 def app_in(products: Path, name: str, seconds: float) -> App:
-    """The app (not an extension) built into `products`, the one named `name` if any."""
+    """The app built into `products`, the one named `name` if any: not an extension, an App
+    Clip or the watch app that a scheme can build along with it."""
     apps = []
     for app in sorted(products.glob("*.app")):
         info = app / "Info.plist"
@@ -138,7 +139,9 @@ def app_in(products: Path, name: str, seconds: float) -> App:
             continue
         with info.open("rb") as f:
             data = plistlib.load(f)
-        if data.get("CFBundlePackageType", "APPL") == "APPL" and data.get("CFBundleIdentifier"):
+        beside = "NSAppClip" in data or "WKApplication" in data or "WKWatchKitApp" in data
+        if data.get("CFBundlePackageType", "APPL") == "APPL" and data.get("CFBundleIdentifier") \
+                and not beside:
             apps.append((app, str(data["CFBundleIdentifier"])))
     named = [a for a in apps if a[0].stem == name] or apps
     if not named:

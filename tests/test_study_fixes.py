@@ -2,6 +2,7 @@
 
 import json
 import platform
+import plistlib
 import subprocess
 from pathlib import Path
 
@@ -328,3 +329,12 @@ def test_the_watch_app_inside_is_not_built_for_the_phone(tmp_path: Path,
         xcode.build(tmp_path, tmp_path / "d", tmp_path / "log", "App")
     assert "-sdk" not in ran[0]
     assert "generic/platform=iOS Simulator" in ran[0]
+
+
+def test_an_app_clip_or_watch_app_beside_the_app_is_not_taken_for_it(tmp_path: Path) -> None:
+    for name, more in (("Clip", {"NSAppClip": {}}), ("Phone", {}),
+                       ("Watch", {"WKApplication": True})):
+        app = tmp_path / f"{name}.app"
+        app.mkdir()
+        (app / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": name, **more}))
+    assert xcode.app_in(tmp_path, "scheme", 1.0).bundle_id == "Phone"
