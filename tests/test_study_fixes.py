@@ -15,7 +15,7 @@ from thennow import gitio, regions, sample, verdict
 from thennow.arrival import Judge, code_of
 from thennow.build import gradle, xcode
 from thennow.device import ios
-from thennow.reach import Explorer, Goal, Runner
+from thennow.reach import Explorer, Goal, Runner, Step
 from thennow.run import Recorder
 from thennow.session import Session
 from thennow.verdict import NOT_COMPARED, NOT_SHOWN, SAME, Journey, Run, outcome
@@ -296,3 +296,11 @@ def test_an_ios_state_leaves_out_what_the_system_makes(tmp_path: Path) -> None:
     leave = ios._left_out(tmp_path)
     assert leave(str(tmp_path / "Library"), ["Caches", "Preferences"]) == {"Caches"}
     assert leave(str(tmp_path), ["tmp", "Documents"]) == {"tmp"}
+
+
+def test_a_scroll_stops_where_it_is_told_to() -> None:
+    did: list[tuple[int, int, int]] = []
+    clock = Clock()
+    Runner(FakePhone(), sleep=clock.sleep, clock=clock,
+           drag=lambda *a: did.append(a)).run(Step("scroll"))
+    assert did == [(540, 1800, 600)]

@@ -34,6 +34,7 @@ from thennow import sample, slow
 NAME = "thennow"
 BOOT_SECONDS = round(slow.wait(240))
 DRIVER_AFTER_BOOT = slow.wait(30.0)    # seconds from boot until the driver's runner can start
+DRAG_MS = 3000                         # for half a screen: slow, so nothing glides on after it
 CLAIMS = Path.home() / ".journey" / "devices"
 _PHONE = re.compile(r"^iPhone \d+( Pro)?$")
 
@@ -229,6 +230,11 @@ class Simulator:
         except (ConfigError, DeviceError) as err:
             raise SetupError(f"the iOS driver did not start: {err}") from err
         return self._driver
+
+    def drag(self, x: int, y1: int, y2: int) -> None:
+        """Move the page by this much, slowly enough that it does not glide on: two
+        recordings must stop at the same place."""
+        self.phone.swipe(x, y1, x, y2, DRAG_MS)
 
     # ---- recording ------------------------------------------------------------------------
     def start_recording(self) -> None:

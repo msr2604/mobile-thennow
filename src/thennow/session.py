@@ -55,7 +55,8 @@ class Session:
         first install: a simulator has nothing to drive before an app is on it."""
         if self._runner is None:
             self._runner = Runner(self.device.phone,
-                                  opener=lambda url: self.device.open_url(url, self.app))
+                                  opener=lambda url: self.device.open_url(url, self.app),
+                                  drag=lambda x, y1, y2: self.device.drag(x, y1, y2))
         return self._runner
 
     @property

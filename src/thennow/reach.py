@@ -145,8 +145,10 @@ class Runner:
 
     def __init__(self, phone: Phone, sleep: Callable[[float], None] = time.sleep,
                  clock: Callable[[], float] = time.monotonic,
-                 opener: Callable[[str], None] | None = None) -> None:
+                 opener: Callable[[str], None] | None = None,
+                 drag: Callable[[int, int, int], None] | None = None) -> None:
         self.phone = phone
+        self._drag = drag                   # a scroll that ends where it is told to
         self._open = opener
         self.settled = True                 # did the last `settle` see the screen stop?
         self.seen: Observation | None = None    # the last look `settle` took
@@ -170,7 +172,10 @@ class Runner:
         obs = self.phone.observe(screenshot=False)
         w, h = obs.size
         if step.action == "scroll":
-            self.phone.swipe(w // 2, h * 3 // 4, w // 2, h // 4, 500)
+            if self._drag is not None:
+                self._drag(w // 2, h * 3 // 4, h // 4)
+            else:
+                self.phone.swipe(w // 2, h * 3 // 4, w // 2, h // 4, 500)
             return
         if step.action != "tap":
             raise StepFailed(f"unknown step {step.action!r}")

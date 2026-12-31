@@ -331,6 +331,15 @@ class Emulator:
             self._phone.claim()
         return self._phone
 
+    def drag(self, x: int, y1: int, y2: int) -> None:
+        """Move the page by exactly this much: the finger stops before it lifts, so nothing
+        glides on. A plain swipe ends in a fling, which lands elsewhere every time, and two
+        recordings of one screen could then not be compared."""
+        path = [y1 + (y2 - y1) * n // 6 for n in range(1, 7)]
+        moves = [f"input motionevent MOVE {x} {y}" for y in [*path, y2]]
+        self._shell(" && ".join([f"input motionevent DOWN {x} {y1}", *moves, "sleep 0.3",
+                                 f"input motionevent UP {x} {y2}"]))
+
     # ---- recording ------------------------------------------------------------------
     def start_recording(self) -> None:
         self._shell(f"rm -f {_REMOTE_VIDEO}")
