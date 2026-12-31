@@ -4,7 +4,7 @@
 
 - When the explorer says it has reached a screen, a second look checks it: one more model call, which sees the screenshot and the screen's code but not the way there. Only a clear yes counts. Before, a wrong "done" was recorded, compared, and saved for later runs. Paths saved by older versions are checked the first time they are used.
 - A control screen whose saved path is broken is reported as not reached. It no longer starts a search with the model.
-- New result: **change not in view**. The right screen was reached and looks the same, but the part the change touches was not in the picture. The search first tries to bring it into view. This is never reported as "no visible change".
+- New result: **change not in view**. The right screen was reached and looks the same, but the part the change touches was not in the picture. The search first tries to bring it into view. On a saved path the picture is checked again in every run, with one model call for each screen. A screen the app opens on is not checked this way yet.
 - Sample data: `thennow state` saves an app's files from an emulator or simulator, and `--state` puts them back before every recording, so lists are not empty.
 - Taps that accept terms, grant access, sign up, buy or send are now refused in code, for the model's taps and for saved paths. Some screens behind such a button are now reported as not reached. Only English words are known.
 - A screen where only one part keeps moving is compared without that part. Before, the whole screen was not compared.
@@ -13,6 +13,8 @@
 - More projects build without flags: app modules named through a version catalog, variants the build file does not show, one APK per processor type, Xcode projects in deeper folders, more schemes, iPhone apps with a watch app or an App Clip, and Flutter versions set at the top of the repository.
 - A failed build leaves a report that says so.
 - `--avd` also names the simulator for iOS.
+- On GitHub's Macs the iPhone simulator can take more than 4 minutes to start. thennow now waits up to 10 before it gives up.
+- The GitHub Action is safer: Python no longer picks up files from the pull request's folder, and the actions it uses are pinned to exact commits.
 
 ## 1.1.2 (2026-12-19)
 

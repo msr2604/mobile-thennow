@@ -6,12 +6,13 @@ that no earlier run saved, and what it finds is saved for the next run.
 
 import json
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 from journey_core.llm import LLM
 
 from thennow import words
-from thennow.arrival import Judge, code_of
+from thennow.arrival import Judge, Judged, code_of
 from thennow.reach import (
     MAX_STEPS,
     MIN_STEPS,
@@ -79,9 +80,10 @@ class Ways:
         if journey.name in known:
             steps = [Step.from_dict(s) for s in known[journey.name]]
             failed = self.replay(session, journey.name, steps)
-            if not failed and self._still_there(session, journey, side):
+            judged = None if failed else self._look(session, journey, side)
+            if judged is not None and (judged.arrived or not judged.asked):
                 self.log(f"{journey.name}: saved path")
-                return Found(steps, "saved")
+                return Found(steps, "saved", in_view=judged.in_view, missing=judged.missing)
             if failed:
                 self.log(f"{journey.name}: saved path failed ({failed})")
                 if journey.kind == CONTROL:
@@ -138,14 +140,16 @@ class Ways:
                 self.ws.note_sign_in(app, journey.name, found.why)
         return found
 
-    def _still_there(self, session: Session, journey: Journey, side: str = "base") -> bool:
-        """Does a saved path that ran lead to its screen? Asked once for each path: those
-        saved by a version that did not check are looked at the first time they are used,
-        and forgotten when they lead elsewhere. When it cannot be asked the path stands, as
-        it did. A control is not asked about: it only has to be a screen the change leaves
-        alone, whichever it is."""
-        if journey.kind == CONTROL or self.ws.checked(session.app, journey.name):
-            return True
+    def _look(self, session: Session, journey: Journey, side: str = "base") -> Judged:
+        """What a saved path that ran leads to. A path that was never checked is looked at
+        once, and forgotten when it leads elsewhere. A screen with a known change is looked at
+        in every run: the path does not say whether the part that changes is in the picture.
+        When nobody can look, the path stands, as it did, but the part counts as not seen. A
+        control is not asked about: it only has to be a screen the change leaves alone,
+        whichever it is."""
+        if journey.kind == CONTROL or (
+                not journey.change and self.ws.checked(session.app, journey.name)):
+            return Judged(True, asked=False)
         session.runner.settle()
         obs = session.runner.phone.observe(screenshot=True)
         goal = self._goal(session, journey, side)
@@ -156,8 +160,9 @@ class Ways:
             self.log(f"{journey.name}: saved path forgotten (it leads to another screen: "
                      f"{judged.shows})")
             self.ws.forget_path(session.app, journey.name)
-            return False
-        return True
+        elif journey.change:
+            return replace(judged, in_view="no", missing="nobody could look for it in this run")
+        return judged
 
     def _goal(self, session: Session, journey: Journey, side: str = "base") -> Goal:
         """The screen in words the model can match to what it sees: what its code shows."""

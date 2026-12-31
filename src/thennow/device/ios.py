@@ -32,7 +32,7 @@ from mobile_screen_graph import SetupError
 from thennow import sample, slow
 
 NAME = "thennow"
-BOOT_SECONDS = round(slow.wait(240))
+BOOT_SECONDS = round(slow.wait(600))   # the first start on GitHub's Macs takes 5 minutes or more
 DRIVER_AFTER_BOOT = slow.wait(30.0)    # seconds from boot until the driver's runner can start
 DRAG_MS = 3000                         # for half a screen: slow, so nothing glides on after it
 CLAIMS = Path.home() / ".journey" / "devices"

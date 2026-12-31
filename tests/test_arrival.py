@@ -11,7 +11,16 @@ from test_recorder import FakePhone, at, move, runner
 from thennow.arrival import CODE_CHARS, Judge, code_of
 from thennow.reach import Explorer, Found, Goal, Step
 from thennow.run import Recorder
-from thennow.verdict import CONTROL, NOT_REACHED, Journey, find_on_head, not_found
+from thennow.verdict import (
+    CONTROL,
+    NOT_REACHED,
+    NOT_SHOWN,
+    SAME,
+    Journey,
+    find_on_head,
+    not_found,
+    not_shown,
+)
 
 NO = {"shows": "For you, the home feed", "evidence": "no saved list", "is_goal": "no"}
 
@@ -115,6 +124,26 @@ def test_a_saved_path_stands_when_nobody_can_look(tmp_path: Path) -> None:
     rec.ws.save_path("pkg", "Saved", [Step("tap", "Saved").to_dict()])
     rec.budget[0] = 0
     assert rec.ways.path(at(device(phone), runner(phone)), Journey("Saved")).how == "saved"
+
+
+def test_a_saved_path_is_asked_every_run_whether_the_change_is_in_the_picture(
+        tmp_path: Path) -> None:
+    phone = FakePhone()
+    rec = Recorder(tmp_path / "home", tmp_path, log=lambda _m: None)
+    rec.ws.save_path("pkg", "Saved", [Step("tap", "Saved").to_dict()])
+    hidden = {**YES, "part_in_view": "no", "missing": "the footer"}
+    rec.ways.llm = FakeLLM(judged(lambda _r: move("give_up"), hidden))
+    session = at(device(phone), runner(phone), tmp_path / "run")
+    for _ in range(2):                                   # the second push says the same
+        journey = Journey("Saved", change="the footer is blue", status=SAME)
+        found = rec.ways.path(session, journey, "base")
+        assert (found.how, found.in_view, found.missing) == ("saved", "no", "the footer")
+        journey.in_view, journey.missing = found.in_view, found.missing
+        not_shown(journey)
+        assert journey.status == NOT_SHOWN
+    rec.budget[0] = 0                                    # nobody can look: not an all-clear
+    found = rec.ways.path(session, Journey("Saved", change="the footer is blue"), "base")
+    assert (found.how, found.in_view) == ("saved", "no")
 
 
 def test_a_control_costs_no_model_call_even_when_its_path_is_broken(tmp_path: Path) -> None:

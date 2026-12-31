@@ -270,3 +270,16 @@ def test_every_install_is_an_exact_version_with_a_checksum() -> None:
     assert all("integrity" in entry for where, entry in lock["packages"].items() if where)
     assert "npm ci" in ACTION
     assert "npm install" not in ACTION
+
+
+def test_python_never_imports_from_the_pull_requests_folder() -> None:
+    """The steps run in the checkout: without -I a venv.py or json.py there would be run."""
+    calls = re.findall(r'(?:"\$PYTHON"|bin/python") (\S+)', ACTION)
+    assert len(calls) == 4
+    assert set(calls) == {"-I"}
+
+
+def test_the_actions_it_uses_are_pinned_to_a_commit() -> None:
+    used = re.findall(r"uses: (\S+)", ACTION)
+    assert used
+    assert [u for u in used if not re.search(r"@[0-9a-f]{40}$", u)] == []
