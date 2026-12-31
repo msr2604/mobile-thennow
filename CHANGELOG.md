@@ -13,6 +13,7 @@
 - More projects build without flags: app modules named through a version catalog, variants the build file does not show, one APK per processor type, Xcode projects in deeper folders, more schemes, iPhone apps with a watch app or an App Clip, and Flutter versions set at the top of the repository.
 - A failed build leaves a report that says so.
 - `--avd` also names the simulator for iOS.
+- The GitHub Action is safer: Python no longer picks up files from the pull request's folder, and the actions it uses are pinned to exact commits.
 
 ## 1.1.2 (2026-12-19)
 
