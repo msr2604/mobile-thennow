@@ -4,4 +4,4 @@ It finds the screens a change touches, builds the app before and after, records 
 on an emulator or simulator, compares the pictures, and writes one comment or one page.
 """
 
-__version__ = "1.1.2"
+__version__ = "1.2.0"

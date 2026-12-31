@@ -48,6 +48,15 @@ def check(folder: Path, platform: str, app: str) -> None:
                          f"{said.get('platform')}, not for {app} on {platform}")
 
 
+def may_save(folder: Path) -> None:
+    """Saving replaces what is in the folder, so only a new or empty one is taken, or one
+    that holds sample data already."""
+    if folder.exists() and not (folder / FACTS).is_file() and (
+            not folder.is_dir() or any(folder.iterdir())):
+        raise SetupError(f"{folder} holds other files, and saving would replace some of them: "
+                         "name a new or empty folder")
+
+
 def _same_app(a: str, b: str) -> bool:
     """A build variant may add a suffix to the id: the data is the same."""
     def plain(name: str) -> str:

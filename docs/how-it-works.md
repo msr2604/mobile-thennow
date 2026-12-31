@@ -49,7 +49,8 @@ thennow starts its own emulator or simulator, with no window. For each screen:
 Each screen is recorded on the old build and on the new one, with the same taps. Taps
 name a button by its words, never by its position, so they work on both builds.
 
-thennow never signs in, never types a password, and never buys or sends anything.
+thennow never signs in, never types a password, and never buys or sends anything. Taps with
+words such as "I agree", "Allow", "Buy" or "Send" are refused in code, in English.
 
 ## 4. Compare
 

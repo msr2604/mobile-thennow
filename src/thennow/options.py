@@ -104,7 +104,7 @@ def add_record_flags(cmd: argparse.ArgumentParser) -> None:
                      "own copy and changes nothing in it (default: `thennow`, else the first). "
                      "iOS: the simulator, made when there is none of that name")
     cmd.add_argument("--state", type=Path, metavar="FOLDER",
-                     help="sample data: the app's own files as saved by `thennow state save`, "
+                     help="sample data: the app's own files as saved by `thennow state`, "
                           "put back before every recording on both builds")
     cmd.add_argument("--no-noise-check", action="store_true",
                      help="record the base build once, not twice (faster; a clock or a live "

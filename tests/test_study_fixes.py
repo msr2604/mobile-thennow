@@ -13,7 +13,7 @@ from mobile_screen_graph import SetupError
 
 from conftest import YES
 from test_recorder import Clock, FakePhone, LoadingPhone, move, runner
-from thennow import gitio, regions, sample, verdict
+from thennow import cli, gitio, regions, sample, verdict
 from thennow.arrival import Judge, code_of
 from thennow.build import flutter, gradle, xcode
 from thennow.device import ios
@@ -206,6 +206,24 @@ def test_a_state_is_only_for_its_own_app(tmp_path: Path) -> None:
     for platform_, app in (("ios", "org.app"), ("android", "org.other")):
         with pytest.raises(SetupError, match=r"is for org\.app\.debug on android"):
             sample.check(tmp_path, platform_, app)
+
+
+def test_saving_a_state_never_replaces_other_files(tmp_path: Path) -> None:
+    mine = tmp_path / "project"
+    (mine / "data").mkdir(parents=True)
+    (mine / "data" / "keep.txt").write_text("mine")
+    with pytest.raises(SetupError, match="holds other files"):
+        sample.may_save(mine)
+    assert cli.main(["state", str(mine), "--platform", "ios", "--device", "X",
+                     "--app", "org.app"]) != 0
+    assert (mine / "data" / "keep.txt").read_text() == "mine"
+    with pytest.raises(SetupError, match="holds other files"):
+        sample.may_save(mine / "data" / "keep.txt")
+    sample.may_save(tmp_path / "new")
+    (tmp_path / "empty").mkdir()
+    sample.may_save(tmp_path / "empty")
+    sample.note(mine, "ios", "org.app", "")             # saved before: may be saved again
+    sample.may_save(mine)
 
 
 def test_not_compared_stays_so_whatever_is_in_view() -> None:

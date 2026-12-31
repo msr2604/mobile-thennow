@@ -404,6 +404,7 @@ def _path(args: argparse.Namespace) -> int:
 
 def _state(args: argparse.Namespace) -> int:
     """Save the files of an app that runs now on an emulator or simulator, as sample data."""
+    sample.may_save(args.folder)
     if args.platform == "ios":
         sim = Simulator()
         sim.udid = args.device
