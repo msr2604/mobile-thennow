@@ -67,7 +67,8 @@ say "changed") and a rename that changes nothing (it should say "no visible chan
 
 This table was first measured on 2026-12-13, and measured again after the comparison was
 made stricter (part 4). The second time did not pass at once. The first try found three
-bugs and one thing an emulator does by itself, all fixed before the runs were repeated:
+bugs and one thing an emulator does by itself. All were fixed, and the runs they affected were
+repeated. The other runs, 6 of the 16, are from just before the fixes:
 
 - the iOS recorder asked for the app before it was installed, so no iOS run started
 - a blinking text cursor counted as a change
@@ -78,18 +79,26 @@ bugs and one thing an emulator does by itself, all fixed before the runs were re
 ## 3. Does it raise false alarms?
 
 20 more merged pull requests (Lichess, Wikipedia, BlueWallet, Now in Android) were run
-whole on an Android emulator: 53 screens compared, **0 false alarms** (2026-12-18).
+whole on an Android emulator (2026-12-18). thennow picked 68 screens for them and compared
+28. It also compared 25 of 28 control screens. None of these 53 comparisons raised an alarm.
 
-Two honest notes about that number:
+This is not a false-alarm rate:
 
-- None of those 20 pull requests had a visible change on a screen that can be reached
-  signed out. So this test shows thennow does not cry wolf. Part 5 tests whether it
-  catches changes.
-- 43 more screens were not compared, and were reported as "could not check", not as "the
-  same": 15 need an account, 18 could not be reached signed out, and 10 kept changing by
-  themselves (a chess board with a new puzzle each time, a web page still loading).
+- The noise handling was tuned on the same 20 pull requests. The first run, on 2026-12-14,
+  raised 2 false alarms. A rerun of 7 of them later that day raised 4 more alarms, which we
+  believe were false too.
+- Judged from the diffs, none of the 20 had a visible change on a screen that can be reached
+  without an account or a wallet. Part 5 tests whether thennow catches changes.
 
-The same 20 were first run on 2026-12-14, with 41 screens compared and 0 false alarms.
+43 more screens were reported as "could not check", not as "the same". For 40 screens
+picked for a pull request: 15 need an account (8) or a wallet (7), 17 were not reached, and
+8 were unclear (3 never became still, 4 also varied between two recordings of the new
+build, 1 could not be recorded a second time). For 3 control screens: 1 was not reached and
+2 varied by themselves. 261 more screens, in three pull requests, were over the limit of 5.
+
+On 2026-12-14 an earlier version was also run on ten other pull requests from three of
+these apps. It compared 14 of 32 picked screens and 14 control screens, and reported none as
+changed. Nobody checked whether those pull requests had visible changes.
 
 ## 4. The stricter comparison
 
@@ -114,27 +123,31 @@ repeats (2026-12-20, thennow 1.1.1).
 | App | Built with | Caught | Missed | Not checked |
 |---|---|:---:|:---:|:---:|
 | Now in Android | Compose | 7 | 0 | 1 |
-| Wikipedia | Views | 8 | 0 | 0 |
+| Wikipedia | Compose (intro), Views (search) | 8 | 0 | 0 |
 | BlueWallet | React Native | 8 | 0 | 0 |
 | Lichess | Flutter | 8 | 0 | 0 |
 | **All** | | **31** | **0** | **1** |
 
-- ✅ **Every change it compared, it caught: 31 of 31.** Counting the one it could not check,
-  it reported 31 of 32 (97%). No kind was missed: colour, size, text and removed were each
-  caught every time thennow compared them.
-- 🔎 **The changes it marked were the right ones.** For every caught change we looked at
-  where thennow drew its boxes: on the seeded element (a red button, a new label, things
-  below a bigger spacer moving down), not on live content.
+- ✅ **It reported 31 of the 32 changes:** 30 by comparing pixels, and 1 because a renamed
+  label broke the path to the screen. The other one could not be checked. No changed screen
+  was reported as "no visible change".
+- 🔎 **The marks were in the right place.** An AI assistant later looked at the screenshots
+  of the 30 pixel cases: the boxes were on the seeded element or on content that it moved.
 - ⏳ **The one it could not check** was Now in Android's first screen: the app shows a
   loading wheel for about 16 seconds on a fresh install, and thennow gave up waiting just
   before it went. thennow said "the screen kept moving", not "the same". Version 1.1.2 waits
   longer while a loading sign is on screen. The 8 Now in Android changes were run again on
   1.1.2: **8 of 8 caught** ([results-1.1.2-nia.tsv](../eval/seeded/results-1.1.2-nia.tsv)).
-- 🚨 **One false alarm, on a screen that was not seeded:** Wikipedia's article screen,
-  because the home feed showed a different article on the second build.
-- 🔁 **One catch came a different way.** Renaming "Search Wikipedia" also broke the tap that
-  reaches the search screen, so thennow reported that screen changed because the path no
-  longer worked. The new wording is visible, boxed, on the screen next to it.
+- 🚨 **Three false reports, on screens that were not seeded.** Wikipedia's article screen was
+  reported once, because the featured article changed at midnight and a step failed.
+  BlueWallet's Settings screen was reported twice, although it looked the same, because the
+  home screen on the way to it had changed.
+- ⚠️ **One misleading "no visible change".** For all four changes to Now in Android's
+  Interests list, Search was also reported as not changed. Search results use the changed
+  item, but the path opened an empty search page.
+- 🔁 **One report came a different way.** Renaming "Search Wikipedia" broke the tap that
+  reaches the search screen, so thennow reported that screen as changed without a new
+  screenshot of it. The new wording is visible, boxed, on the screen next to it.
 
 Two things did not go as planned, and are reported here, not hidden. One run (BlueWallet,
 colour on the About screen) stopped after both builds with no report, so it was run once
@@ -153,4 +166,4 @@ not say how it does on changes smaller than these, on screens behind a login, or
 - How often it is right on your app. Six apps are not many.
 - How it does on screens behind a login. It does not go there.
 - Whether the stricter comparison raises false alarms on apps with subtle animations.
-  It raised none on these four apps.
+  Part 3 used pull requests it was tuned on, so it cannot answer this.
