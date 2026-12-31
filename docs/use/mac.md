@@ -72,9 +72,22 @@ thennow guesses which app to build. You can name it:
 | `--subdir apps/mobile` | an app that is not at the top of the repository |
 | `--setup "make deps"` | a command to run before each build, in thennow's clean copy |
 | `--base-apk a.apk --head-apk b.apk` | apps you already built: then nothing is built |
+| `--state my-data` | sample data for the app, saved with `thennow state` (below) |
 
 An Expo app has no `android` folder until it is made:
 `--setup "npm ci && npx expo prebuild --platform android --no-install"`.
+
+## If the app starts empty
+
+A fresh install has empty lists, and many changes show only with something in them. Fill the
+app once on an emulator or simulator, with invented content, then save its files:
+
+```
+thennow state my-data --device emulator-5554 --app com.example --about "three notes"
+```
+
+For iOS add `--platform ios` and give the simulator's UDID. Then add `--state my-data` to your
+run: both builds start from it. Save it with the older build, into a new folder.
 
 ## Good to know
 

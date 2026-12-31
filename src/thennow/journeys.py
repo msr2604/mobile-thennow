@@ -26,6 +26,7 @@ def plan(report: Report, run: Run) -> list[Journey]:
             verdict.out_of_reach(journey, _LATER[pick.scope], pick.scope == "sign_in")
         else:
             journey.openers, journey.route = pick.openers, pick.route
+            journey.change = pick.why
         journeys.append(journey)
     if not journeys and report.pr_class in (PrClass.SHELL, PrClass.NO_SOURCE):
         why = ("the change is in the app shell" if report.pr_class is PrClass.SHELL

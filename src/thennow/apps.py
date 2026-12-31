@@ -83,7 +83,8 @@ class Android(Kind):
     def build(self, root: Path, log: Path, args: Sequence[str]) -> Built:
         module = self.choice.module or gradle.app_module(root)
         name = self.choice.variant or gradle.variant(root, module)
-        built = gradle.build(root, module, name, self.sdk, log, args)
+        built = gradle.build(root, module, name, self.sdk, log, args,
+                             guessed=not self.choice.variant)
         return Built(built.path, built.package, built.variant, built.seconds)
 
     def app_of(self, built: Path) -> str:
@@ -118,8 +119,9 @@ class AndroidFlutter(Android):
 class Ios(Kind):
     slot, ext = "sim-debug", ".app"
 
-    def __init__(self, derived: Path) -> None:
+    def __init__(self, derived: Path, simulator: str = "") -> None:
         self.derived = derived                        # Xcode's build folder
+        self.simulator = simulator                    # its name; "": thennow's own
 
     def build(self, root: Path, log: Path, args: Sequence[str]) -> Built:
         return _app(xcode.build(root, self.derived, log, self.choice.scheme, args))
@@ -129,7 +131,7 @@ class Ios(Kind):
                          "--head-apk)")
 
     def device(self) -> "Device":
-        return Simulator()
+        return Simulator(self.simulator)
 
 
 class IosReactNative(Ios):
@@ -157,7 +159,7 @@ def kind(platform: str, framework: str, avd: str, derived: Path,
     made: Kind
     if platform == "ios":
         made = {"react-native": IosReactNative, "flutter": IosFlutter}.get(
-            framework, Ios)(derived)
+            framework, Ios)(derived, avd)
     else:
         made = {"react-native": AndroidReactNative, "flutter": AndroidFlutter}.get(
             framework, Android)(avd)

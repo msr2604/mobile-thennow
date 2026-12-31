@@ -71,7 +71,7 @@ def test_react_native_installs_first_and_bundles_into_the_kept_copy(
     monkeypatch.setattr(rn, "ios_root", lambda root: root / "ios")
     monkeypatch.setattr(gradle, "app_module", lambda root: f":{root.name}")
     monkeypatch.setattr(gradle, "variant", lambda _r, _m: "debug")
-    monkeypatch.setattr(gradle, "build", lambda root, module, name, *_a: gradle.Apk(
+    monkeypatch.setattr(gradle, "build", lambda root, module, name, *_a, **_k: gradle.Apk(
         root / "a.apk", f"pkg{module}", name, 10.0))
     monkeypatch.setattr(xcode, "build", lambda root, *_a, **_k: xcode.App(
         root / "A.app", "bundle", "App", 20.0))
@@ -274,7 +274,7 @@ def test_a_named_module_variant_or_scheme_is_built_instead_of_a_guess(
 
     monkeypatch.setattr(gradle, "app_module", guess)
     monkeypatch.setattr(gradle, "variant", guess)
-    monkeypatch.setattr(gradle, "build", lambda _r, module, name, *_a: got.append(
+    monkeypatch.setattr(gradle, "build", lambda _r, module, name, *_a, **_k: got.append(
         ("gradle", module, name)) or Apk())
     monkeypatch.setattr(flutter, "build", lambda *a: got.append(("flutter", a[4])) or Apk())
     app = xcode.App(tmp_path / "A.app", "io.app", "S", 1.0)

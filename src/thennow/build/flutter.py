@@ -52,7 +52,16 @@ _KNOWN = ("~/development/flutter/bin/flutter", "~/flutter/bin/flutter",
 def pinned(root: Path) -> tuple[str, str]:
     """The Flutter version the project builds with, and where it says so: its fvm config, a
     version file, an exact version in its pubspec, or the `flutter-version` its CI asks
-    for. ("", "") when it pins none."""
+    for. Looked for in the app's folder, then in those above it up to the top of the
+    repository. ("", "") when it pins none."""
+    for folder in (root, *root.parents):
+        found = _pinned_in(folder)
+        if found[0] or (folder / ".git").exists():
+            return found
+    return "", ""
+
+
+def _pinned_in(root: Path) -> tuple[str, str]:
     for name, key in ((".fvmrc", "flutter"), (".fvm/fvm_config.json", "flutterSdkVersion")):
         path = root / name
         if path.is_file():
@@ -62,7 +71,7 @@ def pinned(root: Path) -> tuple[str, str]:
                 value = ""
             if isinstance(value, str) and _VERSION.match(value):
                 return value, name
-    for name in (".flutter-version", "flutter-version.txt"):
+    for name in (".flutter-version", "flutter-version.txt", ".github/flutter-version"):
         path = root / name
         if path.is_file():
             value = path.read_text(encoding="utf-8").strip().removeprefix("v")

@@ -24,10 +24,11 @@ from journey_walker.device.android import AndroidDevice
 from journey_walker.device.android.adb import Adb
 from mobile_screen_graph import SetupError
 
-from thennow import slow
+from thennow import sample, slow
 
 BOOT_SECONDS = round(slow.wait(240))
 _REMOTE_VIDEO = "/sdcard/thennow.mp4"
+_REMOTE_STATE = "/data/local/tmp/thennow-state.tar"
 _DEMO = "com.android.systemui.demo"
 # a Linux server has no graphics card: draw in software, as it would choose itself on most
 _GPU = ("-gpu", "swiftshader_indirect") if platform.system() == "Linux" else ()
@@ -242,6 +243,50 @@ class Emulator:
         self._shell(f"pm clear {package}")
         self.grant(package)
 
+    # ---- sample data (sample.py) ----------------------------------------------------------
+    def _as_app(self, package: str) -> str:
+        """How to run a command on the app's own files: as the app when it is a debug build,
+        else as root, which an emulator image without the Play Store gives."""
+        if "yes" in self._shell(f"run-as {package} echo yes 2>/dev/null || true"):
+            return f"run-as {package} "
+        if self._shell("id -u").strip() != "0":
+            with contextlib.suppress(DeviceError):
+                self._adb("root", timeout=30)
+                self._adb("wait-for-device", timeout=60)
+            if self._shell("id -u").strip() != "0":
+                raise DeviceError(f"the files of {package} cannot be reached: it is not a debug "
+                                  "build, and this emulator image gives no root")
+        return ""
+
+    def restore(self, package: str, state: Path) -> None:
+        """Put saved files into the app that was just wiped, before it starts."""
+        sample.check(state, "android", package)
+        how, home = self._as_app(package), f"/data/data/{package}"
+        tar = state / "data.tar"
+        if tar.is_file():
+            self._adb("push", str(tar), _REMOTE_STATE, timeout=300)
+            self._shell(f"chmod 644 {_REMOTE_STATE}")
+            self._shell(f"{how}tar -xf {_REMOTE_STATE} -C {home}", timeout=120)
+            if not how:                      # as root: the files must belong to the app
+                owner = self._shell(f"stat -c %u:%g {home}").strip()
+                self._shell(f"chown -R {owner} {home} && restorecon -R {home}", timeout=120)
+            self._shell(f"rm -f {_REMOTE_STATE}")
+        shared = state / "shared"
+        if shared.is_dir():
+            self._adb("push", f"{shared}/.", "/sdcard/", timeout=300)
+
+    def save(self, package: str, state: Path) -> None:
+        """Save the app's files as they are now. The app is stopped first, so nothing is
+        half written."""
+        state.mkdir(parents=True, exist_ok=True)
+        self._shell("input keyevent KEYCODE_HOME")
+        self._sleep(2.0)
+        self._shell(f"am force-stop {package}")
+        how, home = self._as_app(package), f"/data/data/{package}"
+        leave = " ".join(f"--exclude='./{s}'" for s in sample.SKIP_ANDROID)
+        done = self._adb_bytes("exec-out", f"{how}tar -cf - -C {home} {leave} .", timeout=300)
+        (state / "data.tar").write_bytes(done)
+
     def grant(self, package: str) -> None:
         """Grant every permission the app asks for. `pm clear` takes back what `install -g`
         gave, and a system prompt would cover the first screen of both builds."""
@@ -285,6 +330,15 @@ class Emulator:
             self._phone = AndroidDevice(Adb(self.serial, self.adb_exe), self.serial)
             self._phone.claim()
         return self._phone
+
+    def drag(self, x: int, y1: int, y2: int) -> None:
+        """Move the page by exactly this much: the finger stops before it lifts, so nothing
+        glides on. A plain swipe ends in a fling, which lands elsewhere every time, and two
+        recordings of one screen could then not be compared."""
+        path = [y1 + (y2 - y1) * n // 6 for n in range(1, 7)]
+        moves = [f"input motionevent MOVE {x} {y}" for y in [*path, y2]]
+        self._shell(" && ".join([f"input motionevent DOWN {x} {y1}", *moves, "sleep 0.3",
+                                 f"input motionevent UP {x} {y2}"]))
 
     # ---- recording ------------------------------------------------------------------
     def start_recording(self) -> None:

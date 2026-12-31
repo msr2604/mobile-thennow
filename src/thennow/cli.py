@@ -5,6 +5,7 @@
 - `thennow verify` does the same for the work in a checkout, committed or not.
 - `thennow start`, `status`, `hook`, `prepare` and `watch` run it in the background
   (the `agent` package).
+- `thennow state` saves an app's files as sample data, for `--state`.
 - `thennow doctor` says what the machine still needs.
 - `thennow clean` removes what thennow keeps in ~/.thennow.
 """
@@ -23,11 +24,12 @@ from pathlib import Path
 from journey_core.errors import JourneyError
 from mobile_screen_graph import SetupError
 
-from thennow import __version__, finder, gitio, options, publish, videos
+from thennow import __version__, finder, gitio, options, publish, sample, videos
 from thennow import setup as machine
 from thennow.agent import commands as agent_commands
 from thennow.build.gradle import java_home
-from thennow.device.android import avds, sdk_root, tool
+from thennow.device.android import Emulator, avds, sdk_root, tool
+from thennow.device.ios import Simulator
 from thennow.reach import Step
 from thennow.report import render
 from thennow.run import Recorder
@@ -131,6 +133,18 @@ def _parser() -> argparse.ArgumentParser:
                       help="the screen is the one the app opens on: no steps")
     path.add_argument("--forget", action="store_true", help="remove the saved path")
 
+    state = commands.add_parser(
+        "state", help="save an app's files as sample data for --state",
+        description="Fill the app by hand or through its own import, on an emulator or a "
+                    "simulator, then save its files. Use invented content. Save with the "
+                    "oldest build that will be recorded.")
+    state.add_argument("folder", type=Path, help="where to save")
+    state.add_argument("--platform", choices=["android", "ios"], default="android")
+    state.add_argument("--device", required=True, metavar="ID",
+                       help="emulator-PORT, or a simulator's UDID")
+    state.add_argument("--app", required=True, help="the app's package or bundle id")
+    state.add_argument("--about", default="", help="what was put in, and how")
+
     commands.add_parser("doctor", help="check the tools a run needs")
     setup = commands.add_parser("setup", help="install what an Android run needs (Mac or "
                                               "Linux): shows the plan, asks first")
@@ -158,6 +172,8 @@ def _command(args: argparse.Namespace) -> int:
         return machine.main(yes=args.yes, dry_run=args.dry_run)
     if args.command == "path":
         return _path(args)
+    if args.command == "state":
+        return _state(args)
     if args.command == "clean":
         return _clean(args.days, args.all)
     return _screens(args)
@@ -381,7 +397,26 @@ def _path(args: argparse.Namespace) -> int:
     if not steps and not args.start:
         raise SetupError("give --steps, --open URL, --tap LABEL or --start")
     ws.save_path(args.app, args.screen, [s.to_dict() for s in steps])
+    ws.note_checked(args.app, args.screen)       # the user's own word for it
     print(f"saved: {args.screen}: " + (" -> ".join(s.says() for s in steps) or "app start"))
+    return 0
+
+
+def _state(args: argparse.Namespace) -> int:
+    """Save the files of an app that runs now on an emulator or simulator, as sample data."""
+    sample.may_save(args.folder)
+    if args.platform == "ios":
+        sim = Simulator()
+        sim.udid = args.device
+        sim.save(args.app, args.folder)
+    else:
+        if not args.device.startswith("emulator-"):
+            raise SetupError("only an emulator is read, never a phone: give emulator-PORT")
+        emu = Emulator()
+        emu.serial = args.device
+        emu.save(args.app, args.folder)
+    sample.note(args.folder, args.platform, args.app, args.about)
+    print(f"saved to {args.folder}: use it with --state {args.folder}")
     return 0
 
 

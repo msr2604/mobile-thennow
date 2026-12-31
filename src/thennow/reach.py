@@ -11,7 +11,7 @@ The explorer never signs in. It stops when the goal needs an account, and says s
 
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any, Protocol
 
@@ -20,17 +20,25 @@ from journey_core.llm import LLM, Request, ask_with_retry
 from journey_core.screen import Element, Observation
 from mobile_screen_graph import SetupError
 
-from thennow import media, slow
+from thennow import limits, media, regions, slow
+from thennow.arrival import Judge
 
 WAIT_SECONDS = slow.wait(10.0)  # for an element to appear (wait, never sleep)
 SETTLE_SECONDS = slow.wait(6.0)  # for the screen to stop changing
 BUSY_SECONDS = slow.wait(20.0)   # ... and this much more while a busy indicator still shows
 STILL_SECONDS = 1.0             # unchanged this long counts as settled (late cards load)
+POPUP_SECONDS = 4.0             # a step's target is missing for this long: is a box over it?
+POPUP_BUTTONS = 3               # at most, on a message box
+_SEEN = re.compile(r"ok(?:ay)?|got it|close|dismiss|not now|(?:maybe )?later|skip|no,? thanks|"
+                   r"cancel", re.I)
 OPEN_ASK_SECONDS = 3.0          # for iOS to ask "Open in …?" after a link
 MAX_STEPS = 10                  # explorer moves for one screen, at most
 MIN_STEPS = 4                   # ... and at least, while the run's budget lasts
 LOADING_SECONDS = slow.wait(20.0)  # a "wait" move gives a loading screen this long to change
 MAX_WAITS = 2                   # "wait" moves in one search; they do not use up moves
+MOTION_LOOKS = 5                # more looks at a screen that keeps moving, to see what moves
+MAX_BARRED = 3                  # taps refused (limits.py) before a search is given up
+LOOK_MOVES = 4                  # on the right screen: moves to bring the changed part into view
 MAX_CALLS = 40                  # model calls for one run: the hard cap on what a run costs
 LABEL_CHARS = 80                # a saved label keeps this much of a long one
 
@@ -80,6 +88,9 @@ class Goal:
     openers: list[str] = field(default_factory=list)   # screens whose code opens it
     start: str = ""                    # the screen the search starts on, when not the first
     route: list[str] = field(default_factory=list)     # taps to it, as read in the code
+    code: str = ""                     # part of the source that draws it, for the judge
+    change: str = ""                   # what a user sees change there, as read in the diff
+    filled: bool = False               # the app starts with sample data in it
     done: int = 0                      # how many of them are already made
 
 
@@ -91,12 +102,18 @@ class Found:
     needs_sign_in: bool = False
     calls: int = 0
     tried: list[dict[str, Any]] = field(default_factory=list)   # every explorer move
+    in_view: str = ""                    # is the part that changes in the picture: yes, no...
+    missing: str = ""                    # what is not in it
 
 
 class StepFailed(DeviceError):
     """A step of a path does not work in this app: what it names is not on screen. That says
     something about the app. Any other DeviceError is trouble with the device (adb does not
     answer, the emulator stopped) and says nothing about it."""
+
+
+class Forbidden(StepFailed):
+    """The step works, and thennow does not make it (limits.py)."""
 
 
 # ---- running steps ---------------------------------------------------------------------
@@ -119,13 +136,35 @@ def matching(elements: tuple[Element, ...], step: Step) -> Element | None:
     return found[0] if found else None
 
 
+def in_the_way(obs: Observation) -> Element | None:
+    """The button that puts away a message box, when one covers the screen. Some come a
+    moment after the start (a hint, "you are offline"), so the search did not meet them and
+    a recording does. Only a box with few buttons counts, and only a button that says no
+    more than "seen" or "no"."""
+    buttons = [e for e in obs.elements if e.clickable and e.area > 0]
+    if len(buttons) > POPUP_BUTTONS:
+        return None
+    seen = [e for e in buttons if _SEEN.fullmatch(e.label.strip()) and not limits.refused(e, obs)]
+    return seen[0] if len(seen) == 1 else None
+
+
+def _at(obs: Observation, point: tuple[float, float]) -> Element | None:
+    """The smallest element at a point given as a share of the screen."""
+    x, y = point[0] * obs.size[0], point[1] * obs.size[1]
+    here = [e for e in obs.elements if e.area > 0
+            and e.bounds[0] <= x <= e.bounds[2] and e.bounds[1] <= y <= e.bounds[3]]
+    return min(here, key=lambda e: e.area, default=None)
+
+
 class Runner:
     """Runs steps on one phone, waiting for what each step needs."""
 
     def __init__(self, phone: Phone, sleep: Callable[[float], None] = time.sleep,
                  clock: Callable[[], float] = time.monotonic,
-                 opener: Callable[[str], None] | None = None) -> None:
+                 opener: Callable[[str], None] | None = None,
+                 drag: Callable[[int, int, int], None] | None = None) -> None:
         self.phone = phone
+        self._drag = drag                   # a scroll that ends where it is told to
         self._open = opener
         self.settled = True                 # did the last `settle` see the screen stop?
         self.seen: Observation | None = None    # the last look `settle` took
@@ -149,23 +188,41 @@ class Runner:
         obs = self.phone.observe(screenshot=False)
         w, h = obs.size
         if step.action == "scroll":
-            self.phone.swipe(w // 2, h * 3 // 4, w // 2, h // 4, 500)
+            if self._drag is not None:
+                self._drag(w // 2, h * 3 // 4, h // 4)
+            else:
+                self.phone.swipe(w // 2, h * 3 // 4, w // 2, h // 4, 500)
             return
         if step.action != "tap":
             raise StepFailed(f"unknown step {step.action!r}")
         if step.point is not None and not (step.label or step.rid):
+            self._may(step, _at(obs, step.point), obs)
             self.phone.tap(int(step.point[0] * w), int(step.point[1] * h))
             return
         deadline = self._clock() + WAIT_SECONDS
+        patience = self._clock() + POPUP_SECONDS
         while True:
             element = matching(obs.elements, step)
             if element is not None:
+                self._may(step, element, obs)
                 self.phone.tap(*element.center)
                 return
+            if patience and self._clock() >= patience:
+                button = in_the_way(obs)
+                if button is not None:
+                    self.phone.tap(*button.center)
+                    deadline, patience = self._clock() + WAIT_SECONDS, 0.0      # only once
             if self._clock() >= deadline:
                 raise StepFailed(f"{step.says()}: not on screen after {WAIT_SECONDS:g} s")
             self._sleep(0.4)
             obs = self.phone.observe(screenshot=False)
+
+    @staticmethod
+    def _may(step: Step, element: Element | None, obs: Observation) -> None:
+        """Every tap passes here, the model's and a saved path's (limits.py)."""
+        why = limits.refused(element, obs) if element is not None else ""
+        if why:
+            raise Forbidden(f"{step.says()}: thennow never taps this: {why}")
 
     def follow(self, route: list[dict[str, Any]]) -> list[Step]:
         """Make the taps of a way read in the code, for as long as it holds: up to the
@@ -240,6 +297,24 @@ class Runner:
                 self.settled = True
                 return obs.png
         return last
+
+    def motion(self, png: bytes) -> tuple[bytes, set[int] | None]:
+        """On a screen that did not settle: which blocks move by themselves, seen over
+        MOTION_LOOKS more looks a second apart, and the last look. None when it is still
+        loading or cannot be told: then the picture is of nothing that lasts."""
+        last, blocks = png, set[int]()
+        try:
+            for _ in range(MOTION_LOOKS):
+                self._sleep(1.0)
+                obs = self.phone.observe(screenshot=True)
+                if loading(obs):
+                    return obs.png, None
+                if obs.png != last:
+                    blocks |= regions.mask(regions.grid(last, obs.png))
+                last, self.seen = obs.png, obs
+        except (ValueError, SetupError):
+            return last, None
+        return last, blocks
 
     def starts_slowly(self, limit: float) -> bool:
         """Does the app that was just launched sit on a launch screen? A screen with words
@@ -361,6 +436,12 @@ def describe(goal: Goal) -> str:
     lines = [f"Goal: the {goal.kind} `{goal.name}`."]
     if goal.file:
         lines.append(f"It is defined in {goal.file}.")
+    if goal.change:
+        lines.append(f"What the change under review does there: {goal.change}. The part of the "
+                     "screen this is about should be in the picture (scroll to it, open an "
+                     "item that has it); on the older build that part looks as it did before.")
+    if goal.filled:
+        lines.append("The app starts with sample data in it, past its first-launch pages.")
     if goal.chain:
         lines.append("Code on the way to it: " + " -> ".join(goal.chain[:6]))
     if goal.openers:
@@ -392,13 +473,16 @@ def listing(obs: Observation) -> str:
 
 
 class Explorer:
-    def __init__(self, llm: LLM, runner: Runner, budget: list[int], app: str = "") -> None:
+    def __init__(self, llm: LLM, runner: Runner, budget: list[int], app: str = "",
+                 judge: Judge | None = None) -> None:
         self.llm = llm
         self.runner = runner
         self.budget = budget                    # model calls left in this run, shared
         self.app = app                          # its id, to tell when it is not on screen
+        self.judge = judge                      # looks again at every "done"
 
-    def find(self, goal: Goal, start: Callable[[], None], moves: int = MAX_STEPS) -> Found:
+    def find(self, goal: Goal, start: Callable[[], None],  # noqa: PLR0915
+             moves: int = MAX_STEPS) -> Found:
         """Look for `goal` from where `start` leaves the app, in at most `moves` moves."""
         start()
         steps: list[Step] = []
@@ -407,11 +491,19 @@ class Explorer:
 
         def gave(why: str, *, needs_sign_in: bool = False) -> Found:
             tried.append({"end": why})
+            if near is not None:            # it was reached; only a part of it was not seen
+                near.calls = calls
+                return near
             return Found(None, "explorer", why, needs_sign_in=needs_sign_in, calls=calls,
                          tried=tried)
 
         waits = taken = 0                   # waits do not use up moves
         stuck = False                       # the last move was a wait that changed nothing
+        refused = ""                        # what the judge said about the last "done"
+        barred: list[str] = []              # taps that thennow does not make
+        near: Found | None = None           # the screen, reached without the part that changes
+        looks = 0                           # times that was said
+        unseen = ""                         # what was not in view, in the judge's words
         while taken <= moves:
             if self.budget[0] <= 0:
                 return gave("the run's model budget is used up")
@@ -427,7 +519,8 @@ class Explorer:
                 continue
             so_far = "\n".join(f"{n}. {s.says()}" for n, s in enumerate(steps, 1)) or "none"
             request = Request(system=_SYSTEM, prefix=describe(goal),
-                              prompt=f"Moves so far:\n{so_far}\n{self._note(stuck, waits)}\n"
+                              prompt=f"Moves so far:\n{so_far}\n"
+                                     f"{self._note(stuck, waits, refused, barred, unseen)}\n"
                                      f"On screen now:\n{listing(obs)}",
                               schema=_schema(waits < MAX_WAITS),
                               images=(obs.png,) if obs.png else ())
@@ -447,7 +540,28 @@ class Explorer:
                           "on_screen": [e.label[:40] for e in obs.elements
                                         if e.label and e.area > 0][:20]})
             if move == "done":
-                return Found(steps, "explorer", calls=calls, tried=tried)
+                if self.judge is None:
+                    return Found(steps, "explorer", calls=calls, tried=tried)
+                judged = self.judge(describe(goal), goal.code, obs, listing(obs))
+                tried.append({"judged": judged.arrived, "shows": judged.shows,
+                              "why": judged.why, "in_view": judged.in_view})
+                if judged.arrived:
+                    here = Found(list(steps), "explorer", calls=calls, tried=tried,
+                                 in_view=judged.in_view, missing=judged.missing)
+                    if judged.in_view != "no" or looks >= LOOK_MOVES:
+                        return here
+                    # the right screen, without the part the change touches: a few moves more
+                    near = near or here
+                    refused = ""
+                    unseen = judged.missing or judged.why
+                    taken = max(taken, moves - LOOK_MOVES) if not looks else taken + 1
+                    looks += 1
+                    continue
+                if not judged.asked:
+                    return near or gave(judged.why)
+                refused = f"{judged.shows}. {judged.why}"
+                taken += 1
+                continue
             if move == "give_up":
                 return gave(str(answer.get("reason", ""))[:200],
                             needs_sign_in=bool(answer.get("needs_sign_in")))
@@ -458,6 +572,13 @@ class Explorer:
             tried[-1]["step"] = step.says()
             try:
                 self.runner.run(step)
+            except Forbidden as err:
+                tried[-1]["forbidden"] = str(err)
+                barred.append(str(err))
+                if len(barred) > MAX_BARRED:
+                    return gave(str(err))
+                taken += 1
+                continue
             except StepFailed as err:
                 return gave(str(err))
             stuck = step.action == "wait" and not self.runner.changed
@@ -472,9 +593,17 @@ class Explorer:
         return gave(f"not reached in {moves} moves")
 
     @staticmethod
-    def _note(stuck: bool, waits: int) -> str:
-        """Facts about waiting the model cannot see in one screenshot."""
-        notes = []
+    def _note(stuck: bool, waits: int, refused: str = "", barred: Sequence[str] = (),
+              unseen: str = "") -> str:
+        """Facts the model cannot see in one screenshot."""
+        notes = [f"Not made: {b}. Find another way, or give up." for b in barred[-1:]]
+        if unseen:
+            notes.append("This is the right screen, but the part that changes is not in the "
+                         f"picture: {unseen} Scroll to it or open what shows it, then say "
+                         "\"done\"; give up if the app has nothing that shows it.")
+        if refused:
+            notes.append(f"You said \"done\" earlier, but a second look said it was not the "
+                         f"goal: {refused} Search on; say \"done\" only on another screen.")
         if stuck:
             notes.append(f"You waited {LOADING_SECONDS:g} s and the screen did not change.")
         if waits >= MAX_WAITS:

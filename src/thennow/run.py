@@ -16,8 +16,9 @@ from pathlib import Path
 
 from journey_core.errors import ConfigError, JourneyError, LLMError
 from journey_core.llm import LLM
+from mobile_screen_graph import SetupError
 
-from thennow import apps, finder, journeys, plan, verdict, videos
+from thennow import apps, finder, gitio, journeys, plan, sample, verdict, videos
 from thennow.builds import Builds
 from thennow.claude import Claude
 from thennow.device import Device
@@ -90,7 +91,10 @@ class Recorder:
             self._save(run, folder)
             return run, folder
         kind = self._kind(report)
-        base_apk, head_apk = self.builds.get(run, kind, subdir, folder)
+        base_apk, head_apk = self._built(run, kind, subdir, folder)
+        if self.options.state is not None:
+            sample.check(self.options.state, report.platform, run.app)
+        self.ways.older = self._as_on(report.base, subdir)
         device = kind.device()
         run.journeys += journeys.controls(report, run, self.ws, self.options.controls,
                                           self.log)
@@ -111,6 +115,33 @@ class Recorder:
             run.model_calls = self.calls
             self._save(run, folder)          # whatever went wrong: what is known is kept
         return self._wrap_up(run, folder, started)
+
+    def _built(self, run: Run, kind: apps.Kind, subdir: str, folder: Path) -> list[Path]:
+        """Both builds. When one fails the run ends, with a report that says which screens
+        nothing is known about, and why."""
+        try:
+            return self.builds.get(run, kind, subdir, folder)
+        except SetupError as err:
+            why = str(err).strip().splitlines()[0][:300]
+            for journey in run.journeys:
+                if journey.status == NOT_COMPARED:
+                    journey.detail = "the app could not be built"
+            run.skipped.append(f"the app could not be built: {why}")
+            run.model_calls = self.calls
+            self._save(run, folder)
+            raise
+
+    def _as_on(self, commit: str, subdir: str) -> Callable[[str], str]:
+        """Reads a file as it is at `commit`; "" when it is not there."""
+        prefix = f"{subdir.strip('/')}/" if subdir else ""
+
+        def text(file: str) -> str:
+            try:
+                return gitio.run("git", "show", f"{commit}:{prefix}{file}", cwd=self.ws.src)
+            except SetupError:
+                return ""
+
+        return text
 
     def _wrap_up(self, run: Run, folder: Path, started: float) -> tuple[Run, Path]:
         """Save what the run found before making its videos, and again with them: a video
@@ -181,7 +212,7 @@ class Recorder:
         self.budget[0] -= 1
         try:
             reading = plan.read(self._reader or plan.CodeLLM(MODEL, root), report, self.ws.repo,
-                                subdir)
+                                subdir, filled=self.options.state is not None)
         except (ConfigError, LLMError) as err:
             self.log(f"Claude did not read the change: {err}")
             plan.missing(report, str(err))
@@ -206,7 +237,7 @@ class Recorder:
             return self.builds.get(run, self._kind(report), subdir, folder, ("base",))[0]
 
     def _session(self, device: Device, app: str, folder: Path) -> Session:
-        return Session(device, app, folder, self.log, self.code)
+        return Session(device, app, folder, self.log, self.code, state=self.options.state)
 
     def _kind(self, report: Report) -> apps.Kind:
         return apps.kind(report.platform, report.framework, self.options.avd,
@@ -251,6 +282,7 @@ class Recorder:
                 continue
             journey.steps = [s.to_dict() for s in found.steps]
             journey.how = journey.how or found.how
+            journey.in_view, journey.missing = found.in_view, found.missing
             take = session.take(found.steps, journey.name, "before")
             if take is None:
                 verdict.device_failed(journey, session.trouble)
@@ -277,6 +309,7 @@ class Recorder:
                     continue              # it stays as base left it: not reached
                 journey.steps = [s.to_dict() for s in found.steps]
                 journey.how = found.how
+                journey.in_view, journey.missing = found.in_view, found.missing
                 verdict.found_on_head(journey)
             elif journey.status != NOT_COMPARED:
                 continue
@@ -332,6 +365,8 @@ class Recorder:
                     verdict.clear(journey)
                     self._compare(session, journey, shots, after, noise,
                                   [(after[journey.name], head2)])
+        for journey in compared:
+            verdict.not_shown(journey)
         verdict.raise_alarms(todo)
 
     @staticmethod
@@ -365,7 +400,8 @@ class Recorder:
         name = journey.name
         verdict.compare(journey, shots.get(name, []), after[name], session.device.status_bar,
                         noise.get(name), session.folder / verdict.slug(name),
-                        own_only=journey.kind == CONTROL, head_noise=head_noise)
+                        own_only=journey.kind == CONTROL, head_noise=head_noise,
+                        motion=session.motion(name))
 
     @staticmethod
     def _again(session: Session, suspects: list[Journey],

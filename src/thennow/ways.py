@@ -6,14 +6,26 @@ that no earlier run saved, and what it finds is saved for the next run.
 
 import json
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 from journey_core.llm import LLM
 
 from thennow import words
-from thennow.reach import MAX_STEPS, MIN_STEPS, Explorer, Found, Goal, Step, StepFailed
+from thennow.arrival import Judge, Judged, code_of
+from thennow.reach import (
+    MAX_STEPS,
+    MIN_STEPS,
+    Explorer,
+    Found,
+    Goal,
+    Step,
+    StepFailed,
+    describe,
+    listing,
+)
 from thennow.session import Session
-from thennow.verdict import Journey, slug
+from thennow.verdict import CONTROL, Journey, slug
 from thennow.workspace import STALE_RUNS, Workspace
 
 
@@ -27,8 +39,20 @@ class Ways:
         self.ws, self.log, self.budget = ws, log, budget
         self._model = model
         self.llm = llm
-        self.calls = 0                        # model calls made by searches
+        self.searched = 0                     # model calls made by searches
+        self.judge = Judge(self._llm, budget)
         self.broken: set[str] = set()         # screens whose saved path failed in this run
+        self.older: Callable[[str], str] | None = None    # a file as the build on base has it
+
+    @property
+    def calls(self) -> int:
+        """Model calls made to find screens and to check that they were found."""
+        return self.searched + self.judge.calls
+
+    def _llm(self) -> LLM:
+        if self.llm is None:
+            self.llm = self._model()
+        return self.llm
 
     def search(self, session: Session, journey: Journey, side: str,
                left: list[Journey]) -> Found | None:
@@ -56,16 +80,21 @@ class Ways:
         if journey.name in known:
             steps = [Step.from_dict(s) for s in known[journey.name]]
             failed = self.replay(session, journey.name, steps)
-            if not failed:
+            judged = None if failed else self._look(session, journey, side)
+            if judged is not None and (judged.arrived or not judged.asked):
                 self.log(f"{journey.name}: saved path")
-                return Found(steps, "saved")
-            self.log(f"{journey.name}: saved path failed ({failed})")
+                return Found(steps, "saved", in_view=judged.in_view, missing=judged.missing)
+            if failed:
+                self.log(f"{journey.name}: saved path failed ({failed})")
+                if journey.kind == CONTROL:
+                    # a control is an extra check on a screen known already: not worth a search
+                    return Found(None, "saved", f"its saved path failed: {failed}")
         why = self.ws.needs_sign_in().get(app, {}).get(journey.name)
         if why is not None:
             self.log(f"{journey.name}: needs sign-in (found earlier)")
             return Found(None, "remembered", f"{why} (found in an earlier run)",
                          needs_sign_in=True)
-        goal = self._goal(session, journey)
+        goal = self._goal(session, journey, side)
         # start on the nearest screen that opens it whose saved path still works
         lead: list[Step] = []
 
@@ -93,17 +122,16 @@ class Ways:
         self.log(f"{journey.name}: exploring"
                  + (f", may start on {', '.join(usable)}" if usable else "")
                  + f", up to {moves} moves")
-        if self.llm is None:
-            self.llm = self._model()
-        found = Explorer(self.llm, session.runner, self.budget, session.app).find(
-            goal, start, moves)
-        self.calls += found.calls
+        found = Explorer(self._llm(), session.runner, self.budget, session.app,
+                         self.judge).find(goal, start, moves)
+        self.searched += found.calls
         if found.steps is not None:
             found.steps = [*lead, *found.steps]
         if side:
             self._keep_search(session.folder, journey, goal, side, moves, found)
         if found.steps is not None:
             self.ws.save_path(app, journey.name, [s.to_dict() for s in found.steps])
+            self.ws.note_checked(app, journey.name)
             self.broken.discard(journey.name)
             self.log(f"{journey.name}: reached in {len(found.steps)} steps, path saved")
         else:
@@ -112,8 +140,31 @@ class Ways:
                 self.ws.note_sign_in(app, journey.name, found.why)
         return found
 
-    @staticmethod
-    def _goal(session: Session, journey: Journey) -> Goal:
+    def _look(self, session: Session, journey: Journey, side: str = "base") -> Judged:
+        """What a saved path that ran leads to. A path that was never checked is looked at
+        once, and forgotten when it leads elsewhere. A screen with a known change is looked at
+        in every run: the path does not say whether the part that changes is in the picture.
+        When nobody can look, the path stands, as it did, but the part counts as not seen. A
+        control is not asked about: it only has to be a screen the change leaves alone,
+        whichever it is."""
+        if journey.kind == CONTROL or (
+                not journey.change and self.ws.checked(session.app, journey.name)):
+            return Judged(True, asked=False)
+        session.runner.settle()
+        obs = session.runner.phone.observe(screenshot=True)
+        goal = self._goal(session, journey, side)
+        judged = self.judge(describe(goal), goal.code, obs, listing(obs))
+        if judged.arrived:
+            self.ws.note_checked(session.app, journey.name)
+        elif judged.asked:
+            self.log(f"{journey.name}: saved path forgotten (it leads to another screen: "
+                     f"{judged.shows})")
+            self.ws.forget_path(session.app, journey.name)
+        elif journey.change:
+            return replace(judged, in_view="no", missing="nobody could look for it in this run")
+        return judged
+
+    def _goal(self, session: Session, journey: Journey, side: str = "base") -> Goal:
         """The screen in words the model can match to what it sees: what its code shows."""
         texts: list[str] = []
         if session.code is not None:
@@ -122,7 +173,10 @@ class Ways:
                                 files + words.files_named(session.code, journey.name),
                                 session.strings)
         return Goal(journey.name, journey.kind, journey.file, texts, journey.chain,
-                    journey.openers, route=[str(t["words"]) for t in journey.route])
+                    journey.openers, route=[str(t["words"]) for t in journey.route],
+                    code=code_of(session.code, journey.file, journey.name,
+                                 self.older if side != "head" else None),
+                    change=journey.change, filled=session.state is not None)
 
     @staticmethod
     def _keep_search(folder: Path, journey: Journey, goal: Goal, side: str, moves: int,

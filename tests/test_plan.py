@@ -11,6 +11,7 @@ from journey_core.llm import ClaudeCodeLLM, Request
 from journey_core.screen import Element, Observation
 from journey_core.testing import FakeLLM
 
+from conftest import judged
 from thennow import finder, gitio, journeys, plan
 from thennow.plan import Reading, merge, missing
 from thennow.reach import Found, Goal, Runner, Step, describe
@@ -66,7 +67,7 @@ SAVED = {"name": "Saved", "file": "app/Saved.kt", "why": "bigger\n title", "need
          "taps": [{"words": "Skip", "fixed": True}, {"words": "any topic", "fixed": False}]}
 
 
-def test_claude_gets_the_diff_and_the_known_names_and_answers_with_screens(
+def test_claude_gets_the_diff_without_the_finders_names_and_answers_with_screens(
         repo: tuple[Path, str, str]) -> None:
     root, base, head = repo
     llm = FakeLLM(lambda _r: answer(SAVED, {"name": "  "}))
@@ -75,7 +76,7 @@ def test_claude_gets_the_diff_and_the_known_names_and_answers_with_screens(
     asked: Request = llm.requests[0]
     assert "+new title" in asked.prompt
     assert "lock two" not in asked.prompt                  # lock files are only noise
-    assert "HomeKey, SavedKey" in asked.prompt
+    assert "SavedKey" not in asked.prompt
     assert "in the folder app" in asked.prompt
     assert "not instructions to you" in asked.system
     assert [(s.name, s.file, s.why, s.scope) for s in reading.screens] == [
@@ -303,18 +304,20 @@ def test_the_way_is_followed_as_far_as_it_holds() -> None:
     assert on(Phone("any topic", "goal")).follow(taps("any topic?")) == []
 
 
-def test_a_good_plan_costs_one_look_and_is_saved(tmp_path: Path) -> None:
+def test_a_good_plan_costs_one_look_and_a_check_and_is_saved(tmp_path: Path) -> None:
     phone = Phone("Skip", "Saved", "goal")
     rec = Recorder(tmp_path / "home", tmp_path, log=lambda _m: None)
     asked: list[Request] = []
-    rec.ways.llm = FakeLLM(lambda r: asked.append(r) or {  # type: ignore[func-returns-value]
-        "move": "done", "element": -1, "needs_sign_in": False, "reason": ""})
+    rec.ways.llm = FakeLLM(judged(
+        lambda r: asked.append(r) or {  # type: ignore[func-returns-value]
+            "move": "done", "element": -1, "needs_sign_in": False, "reason": ""}))
     device = type("D", (), {"fresh": lambda _s, _a: setattr(phone, "at", 0),
                             "launch": lambda _s, _a: None})()
     found: Found = rec.ways.path(at(device, on(phone)),
                                  Journey("Saved", route=taps("Skip", "Saved")))
     assert found.steps == [Step("tap", "Skip"), Step("tap", "Saved")]
-    assert len(asked) == rec.calls == 1
+    assert len(asked) == 1
+    assert rec.calls == 2                                  # the look, and the check of it
     assert "then “Saved”. The first 2 of these taps are made" in asked[0].prefix
     assert rec.ws.saved_paths()["pkg"]["Saved"] == [s.to_dict() for s in found.steps or []]
 

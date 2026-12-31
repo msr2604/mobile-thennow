@@ -14,6 +14,7 @@ from journey_core.llm import Request
 from journey_core.screen import Element, Observation
 from journey_core.testing import FakeLLM
 
+from conftest import judged
 from thennow import journeys, media, publish, regions, verdict
 from thennow.build import xcode
 from thennow.device import ios
@@ -602,7 +603,7 @@ def test_a_screen_found_to_need_sign_in_costs_no_model_call_the_next_time(
                 "reason": "needs a wallet"}
 
     rec = Recorder(tmp_path / "home", repo, log=lambda _m: None)
-    rec.ways.llm = FakeLLM(answer)
+    rec.ways.llm = FakeLLM(judged(answer))
     device = type("D", (), {"fresh": lambda self, app: None,
                             "launch": lambda self, app: None})()
     wallet = Journey("WalletDetails")
@@ -627,7 +628,7 @@ def test_the_search_starts_on_a_saved_opener_and_keeps_the_way_there(tmp_path: P
         seen.append(phone.screen)
         return {"move": "done", "element": -1, "needs_sign_in": False, "reason": "here"}
 
-    rec.ways.llm = FakeLLM(answer)
+    rec.ways.llm = FakeLLM(judged(answer))
     device = type("D", (), {"fresh": lambda self, app: setattr(phone, "screen", "home"),
                             "launch": lambda self, app: None})()
     detail = Journey("SavedDetail", openers=["Elsewhere", "SavedScreen"])
@@ -733,8 +734,8 @@ def test_a_stale_opener_is_skipped_for_the_next_one_and_not_tried_again(tmp_path
     rec.ws.save_path("pkg", "Gone", [Step("tap", "Live event, 2 hours ago").to_dict()])
     rec.ws.save_path("pkg", "SavedScreen", [Step("tap", "Saved").to_dict(),
                                             Step("back").to_dict(), Step("tap", "Saved").to_dict()])
-    rec.ways.llm = FakeLLM(lambda _r: {"move": "done", "element": -1, "needs_sign_in": False,
-                                   "reason": "here"})
+    rec.ways.llm = FakeLLM(judged(lambda _r: {"move": "done", "element": -1,
+                                              "needs_sign_in": False, "reason": "here"}))
     launches: list[str] = []
     device = type("D", (), {"fresh": lambda self, app: setattr(phone, "screen", "home"),
                             "launch": lambda self, app: launches.append(app)})()

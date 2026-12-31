@@ -140,6 +140,7 @@ def recorded(tmp_path: Path, device: Device, *journeys: Journey,
                    options=Options(noise=noise))
     for name in ("Saved", "Search"):
         rec.ws.save_path("pkg", name, [Step("tap", name).to_dict()])
+        rec.ws.note_checked("pkg", name)
     run = Run("r", "/app", "a" * 40, "b" * 40, "android", "x", app="pkg",
               journeys=list(journeys))
     rec._both(run, device, Path("base.apk"), Path("head.apk"), tmp_path)
@@ -168,6 +169,7 @@ def test_one_hiccup_anywhere_changes_no_verdict(tmp_path: Path, job: str, at: in
 def test_a_hiccup_does_not_count_against_a_saved_path(tmp_path: Path) -> None:
     rec = Recorder(tmp_path / "home", tmp_path, log=lambda _m: None)
     rec.ws.save_path("pkg", "Saved", [Step("tap", "Saved").to_dict()])
+    rec.ws.note_checked("pkg", "Saved")
 
     device = Device(always("launch"))
     device.build = "base.apk"

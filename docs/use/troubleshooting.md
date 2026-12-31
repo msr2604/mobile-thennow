@@ -27,6 +27,7 @@ Start here: on a Mac, run `thennow doctor`. On GitHub, open the job's log and do
 | The comment says | Why, and what you can do |
 |---|---|
 | **could not reach** a screen | thennow did not find the way to it. Show it once: `thennow path --app com.example --screen SettingsScreen --tap "Settings"`. The way is saved for later runs |
+| **change not in view** | The screen looks the same, but the part the change touches was not in the picture. It may need content: see [sample data](mac.md#if-the-app-starts-empty) |
 | **needs sign-in** | The screen is behind a login. thennow never signs in. Nothing to do |
 | **not compared**: the screen kept moving | An animation that never stops, or a screen that is still loading. Try `THENNOW_SLOW=2` |
 | **not compared**: most of the screen changes by itself | A live feed, a video or an ad fills the screen, so pictures cannot be compared |
