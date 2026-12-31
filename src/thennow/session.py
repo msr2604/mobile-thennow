@@ -6,7 +6,7 @@ costs that one thing, never the run: `safely` gives None and `trouble` says why.
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from journey_core.errors import DeviceError
@@ -14,7 +14,7 @@ from journey_core.errors import DeviceError
 from thennow import words
 from thennow.device import Device
 from thennow.reach import GONE, Runner, Step, StepFailed, away
-from thennow.verdict import Shots, slug
+from thennow.verdict import Motion, Shots, slug
 
 LAUNCH_EXTRA = 10.0       # more seconds the first screen may take to stop moving
 GIVE_UP = 2               # things lost in a row before the device is taken for gone
@@ -28,6 +28,7 @@ class Take:
     video: Path | None            # None: not asked for, or it could not be made
     shots: Shots
     failed: str = ""              # the step that does not work in this build, if one does not
+    motion: Motion = field(default_factory=dict)   # what kept moving on a step's screen
 
 
 class Session:
@@ -36,14 +37,17 @@ class Session:
 
     def __init__(self, device: Device, app: str, folder: Path,
                  log: Callable[[str], None] = print, code: Path | None = None,
-                 runner: Runner | None = None, strings: dict[str, str] | None = None) -> None:
+                 runner: Runner | None = None, strings: dict[str, str] | None = None,
+                 state: Path | None = None) -> None:
         self.device, self.app, self.folder, self.log = device, app, folder, log
         self.code = code
+        self.state = state                    # sample data put back at every fresh start
         self._runner = runner
         self._strings = strings
         self.boot = 0.0           # seconds a recording gives the app to pass its launch screen
         self.lost = 0             # things the device failed on, in a row
         self.trouble = ""         # what it said the last time
+        self.motions: dict[tuple[str, str], Motion] = {}   # screen and side: what kept moving
 
     @property
     def runner(self) -> Runner:
@@ -94,9 +98,15 @@ class Session:
         return self.safely(f"installing {build.name}", job) is not None
 
     def launch(self) -> None:
-        """Start the app as if it was just installed."""
-        self.device.fresh(self.app)
+        """Start the app as if it was just installed, with its sample data if there is any."""
+        self.fresh()
         self.device.launch(self.app)
+
+    def fresh(self) -> None:
+        """Nothing left from an earlier start; then the sample data, if there is any."""
+        self.device.fresh(self.app)
+        if self.state is not None:
+            self.device.restore(self.app, self.state)
 
     def find_boot(self) -> None:
         """Set `boot` by starting the app once. The same rule for every toolkit: most apps
@@ -122,9 +132,20 @@ class Session:
                 # A build that really closes there closes again
                 self.log(f"{dest.parent.name}: the app left the screen; recording once more")
                 took = self._take_once(steps, dest, record)
+            self._note_motion(screen, "base" if tag.startswith(("base", "before")) else "head",
+                              took.motion)
             return took
 
         return self.safely(f"recording {dest.parent.name}", job)
+
+    def _note_motion(self, screen: str, side: str, seen: Motion) -> None:
+        """Add up what moved on a screen over all recordings of one build."""
+        known = self.motions.setdefault((screen, side), {})
+        for step, blocks in seen.items():
+            known[step] = known.get(step, set()) | blocks
+
+    def motion(self, screen: str) -> tuple[Motion, Motion]:
+        return (self.motions.get((screen, "base"), {}), self.motions.get((screen, "head"), {}))
 
     def _take_once(self, steps: list[Step], dest: Path, record: bool) -> Take:
         """Launch from fresh, every step, a screenshot after each, and whether the screen
@@ -133,7 +154,7 @@ class Session:
         reason to lose them. A screenshot of something that is not the app (it closed, the
         home screen shows) ends the journey there, as a step that failed."""
         device, runner = self.device, self.runner
-        device.fresh(self.app)
+        self.fresh()
         if record:
             try:
                 device.start_recording()
@@ -142,13 +163,22 @@ class Session:
                 record = False
         failed = ""
         shots: Shots = []
+        motion: Motion = {}
+
+        def took(png: bytes) -> None:
+            if not runner.settled:                  # what moves, to leave only that out
+                png, moves = runner.motion(png)
+                if moves is not None:
+                    motion[len(shots)] = moves
+            shots.append((png, runner.settled))
+
         video: Path | None = None
         try:
             device.launch(self.app)
             # the first screen that holds still is the launch screen of a slow app
             first = runner.settle() if self.boot else b""
             # the first screen often loads its data over the network: give it longer
-            shots.append((runner.settle(first, self.boot or LAUNCH_EXTRA), runner.settled))
+            took(runner.settle(first, self.boot or LAUNCH_EXTRA))
             gone = away(runner.seen, self.app)
             failed = f"at launch: {gone}" if gone else ""
             for n, step in enumerate(steps, 1):
@@ -159,7 +189,7 @@ class Session:
                 except StepFailed as err:
                     failed = f"step {n} ({step.says()}): {err}"
                     break
-                shots.append((runner.settle(), runner.settled))
+                took(runner.settle())
                 gone = away(runner.seen, self.app)
                 if gone:
                     failed = f"after step {n} ({step.says()}): {gone}"
@@ -172,7 +202,7 @@ class Session:
         dest.parent.mkdir(parents=True, exist_ok=True)
         for n, (png, _) in enumerate(shots):
             dest.with_name(f"{dest.stem.split('-')[0]}-{n}.png").write_bytes(png)
-        return Take(video, shots, failed)
+        return Take(video, shots, failed, motion)
 
 
 def reason(err: DeviceError) -> str:

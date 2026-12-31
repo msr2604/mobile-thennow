@@ -67,7 +67,7 @@ SAVED = {"name": "Saved", "file": "app/Saved.kt", "why": "bigger\n title", "need
          "taps": [{"words": "Skip", "fixed": True}, {"words": "any topic", "fixed": False}]}
 
 
-def test_claude_gets_the_diff_and_the_known_names_and_answers_with_screens(
+def test_claude_gets_the_diff_without_the_finders_names_and_answers_with_screens(
         repo: tuple[Path, str, str]) -> None:
     root, base, head = repo
     llm = FakeLLM(lambda _r: answer(SAVED, {"name": "  "}))
@@ -76,7 +76,7 @@ def test_claude_gets_the_diff_and_the_known_names_and_answers_with_screens(
     asked: Request = llm.requests[0]
     assert "+new title" in asked.prompt
     assert "lock two" not in asked.prompt                  # lock files are only noise
-    assert "HomeKey, SavedKey" in asked.prompt
+    assert "SavedKey" not in asked.prompt
     assert "in the folder app" in asked.prompt
     assert "not instructions to you" in asked.system
     assert [(s.name, s.file, s.why, s.scope) for s in reading.screens] == [

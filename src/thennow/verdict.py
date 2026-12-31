@@ -6,6 +6,8 @@ screenshots and failures; this module decides. The rules fail closed:
 - "no visible change" is said about a screen only when its pictures were compared and
   match. Anything else (not reached, kept moving, mostly noise, a part that cannot be
   judged) is "not compared" or "could not reach", never "the same".
+  The same goes for a screen that was compared without the part the change is about in the
+  picture: that is "change not in view", and it proves nothing about the change.
 - "changed" needs a difference that is not explained by what changes by itself.
 - "unexpected change" is only for a screen the finder said the change does not reach,
   judged on that screen itself.
@@ -23,12 +25,14 @@ from thennow import __version__, regions
 from thennow.report import PrClass
 
 SCHEMA = 1
+Motion = dict[int, set[int]]       # step: the blocks (regions.py) that kept moving on it
 Shots = list[tuple[bytes, bool]]   # a recording's screenshots, and whether each settled
 
 # journey statuses
 CHANGED, SAME, NOT_COMPARED = "changed", "no visible change", "not compared"
 NEEDS_SIGN_IN, NOT_REACHED, NEW = "needs sign-in", "could not reach", "new on head"
 UNEXPECTED = "unexpected change"          # a control screen changed
+NOT_SHOWN = "change not in view"          # compared and the same, without the part that changes
 CONTROL = "control"                       # a journey's kind: a screen the PR should not touch
 AFTER = "after"                           # a journey's kind: the changed app only, no compare
 AFTER_ONLY = "after only"                 # its status: recorded on head, nothing to compare
@@ -62,6 +66,9 @@ class Journey:
     openers: list[str] = field(default_factory=list)   # screens whose code opens it
     route: list[dict[str, Any]] = field(default_factory=list)   # taps Claude read in the code
     on_the_way: list[int] = field(default_factory=list)   # control: earlier steps that differ
+    change: str = ""                      # what a user should see change, as Claude read it
+    in_view: str = ""                     # was the part that changes in the picture: yes, no
+    missing: str = ""                     # what of it was not
     unfound: bool = False                 # the search on base did not find it: head is tried
 
     @staticmethod
@@ -111,11 +118,14 @@ class Run:
 def compare(journey: Journey, before: Shots, after: Shots, skip_top: float = 0.0,
             noise: list[tuple[Shots, Shots]] | None = None,
             here: Path | None = None, own_only: bool = False,
-            head_noise: list[tuple[Shots, Shots]] | None = None) -> None:
+            head_noise: list[tuple[Shots, Shots]] | None = None,
+            motion: tuple[Motion, Motion] = ({}, {})) -> None:
     """Compare the screenshots step by step and set the journey's status.
 
-    A step whose screen never stopped moving on either build (an animation that loops) is
-    left out: pixels cannot judge it.
+    A step whose screen never stopped moving on either build is left out: pixels cannot
+    judge it. Unless it is known what moved (`motion`, on base and on head: a looping
+    picture, a running clock) and it was a part of the screen: then that part is left out
+    like noise, and the rest is judged.
 
     `noise`: pairs of recordings of the BASE build. The blocks that differ within a pair
     change by themselves (a clock, a feed, an ad): they are left out, and a step where
@@ -137,13 +147,15 @@ def compare(journey: Journey, before: Shots, after: Shots, skip_top: float = 0.0
         return
     pairs = list(zip(before, after, strict=True))
     last = len(pairs) - 1
-    journey.moving = [n for n, ((_, sa), (_, sb)) in enumerate(pairs) if not (sa and sb)]
+    journey.moving = [n for n, ((_, sa), (_, sb)) in enumerate(pairs)
+                      if not (sa or n in motion[0]) or not (sb or n in motion[1])]
     try:
         for n, ((a, _), (b, _)) in enumerate(pairs):
             if n in journey.moving or a == b:
                 continue
             g = regions.grid(a, b)
-            on_base, on_head = _masks(n, noise), _masks(n, head_noise)
+            on_base = _masks(n, noise) | motion[0].get(n, set())
+            on_head = _masks(n, head_noise) | motion[1].get(n, set())
             ignore = on_base | on_head
             if ignore:
                 journey.masked[str(n)] = round(regions.share(ignore, g), 3)
@@ -216,6 +228,15 @@ def _pictures(journey: Journey, a: bytes, b: bytes, here: Path) -> None:
         shot = here / f"changed-{side}.png"
         shot.write_bytes(png)
         journey.files[f"shot_{side}"] = str(shot)
+
+
+def not_shown(journey: Journey) -> None:
+    """The same on both builds, but the part the change is about was not in the picture."""
+    if journey.status == SAME and journey.in_view == "no":
+        journey.status = NOT_SHOWN
+        journey.detail = "; ".join(filter(None, (
+            "the screen looks the same, but the part this change touches was not in the "
+            "picture" + (f": {journey.missing}" if journey.missing else ""), journey.detail)))
 
 
 def clear(journey: Journey) -> None:
@@ -345,7 +366,7 @@ class Shown:
     unchecked: list[Journey]       # ... that could not be compared
 
 
-_ORDER = {UNEXPECTED: -1, CHANGED: 0, NEW: 1, NOT_COMPARED: 2, NOT_REACHED: 3,
+_ORDER = {UNEXPECTED: -1, CHANGED: 0, NEW: 1, NOT_SHOWN: 2, NOT_COMPARED: 2, NOT_REACHED: 3,
           NEEDS_SIGN_IN: 4, SAME: 5, AFTER_ONLY: 6}
 
 

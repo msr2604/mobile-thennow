@@ -7,6 +7,7 @@ needs no sign-in; `--variant` names another.
 
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -14,6 +15,7 @@ import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from mobile_screen_graph import SetupError
 
@@ -33,9 +35,48 @@ class Apk:
     seconds: float = 0.0
 
 
+def _aliases(root: Path) -> list[str]:
+    """How the project's version catalog calls the Android application plugin, as a build
+    script writes it: `android-app = { id = "com.android.application" }` is
+    `libs.plugins.android.app`."""
+    out = []
+    for toml in sorted((root / "gradle").glob("*.toml")):
+        text = toml.read_text(encoding="utf-8", errors="ignore")
+        for key in re.findall(r"""^\s*([\w.-]+)\s*=\s*(?:\{[^}\n]*\bid\s*=\s*)?["']"""
+                              r"""com\.android\.application\b""", text, re.M):
+            out.append("plugins." + re.sub(r"[-_]", ".", key))
+    return out
+
+
+_NOT_PHONE = re.compile(r"wear|watch|(?:^|[^a-z])tv(?:$|[^a-z])|automotive|"
+                        r"(?:^|[^a-z])car(?:$|[^a-z])|benchmark|catalog|sample|"
+                        r"example|demo|test|lint|playground", re.I)
+_LAUNCHER = "android.intent.category.LAUNCHER"
+
+
+def _by_launcher(root: Path) -> list[str]:
+    """The modules whose manifest has a launcher activity: apps, whatever plugin or helper
+    script makes them so."""
+    out = []
+    for manifest in sorted(root.glob("**/src/*/AndroidManifest.xml")):
+        folder = manifest.parents[2]
+        rel = folder.relative_to(root)
+        if any(p.startswith(".") or p in {"build", "node_modules"} for p in rel.parts) or (
+                rel == Path() or not any(folder.glob("*.gradle*"))):
+            continue
+        name = ":" + ":".join(rel.parts)
+        if name not in out and _LAUNCHER in manifest.read_text(encoding="utf-8",
+                                                               errors="ignore"):
+            out.append(name)
+    return out
+
+
 def app_module(root: Path) -> str:
-    """The Gradle path of the app module: `app` when it is one, else the only module
-    that applies the Android application plugin."""
+    """The Gradle path of the app module. `app` when it is one, else the only module that
+    applies the Android application plugin, by its id or by the project's own name for it.
+    With several, or none, the manifests decide: a module that starts from the home screen
+    is an app, and one for a watch, a car or a test is not the one a phone runs."""
+    named = _aliases(root)
     found = []
     for script in sorted(root.glob("**/build.gradle*")):
         rel = script.parent.relative_to(root)
@@ -43,12 +84,22 @@ def app_module(root: Path) -> str:
                for part in rel.parts) or rel == Path():
             continue
         head = script.read_text(encoding="utf-8", errors="ignore")[:4000]
-        if _APP_PLUGIN.search(head):
+        if _APP_PLUGIN.search(head) or any(
+                re.search(re.escape(n) + r"(?![\w.])", re.sub(r"[-_]", ".", head))
+                for n in named):
             found.append(":" + ":".join(rel.parts))
     if ":app" in found:
         return ":app"
     if len(found) == 1:
         return found[0]
+    launched = _by_launcher(root)
+    for these in ([m for m in found if m in launched], [] if found else launched):
+        phone = [m for m in these if not _NOT_PHONE.search(m)]
+        if ":app" in phone:
+            return ":app"
+        if len(phone) == 1:
+            return phone[0]
+    found = found or launched
     if not found:
         raise SetupError("no Android app module was found (a build file that applies "
                          "com.android.application)")
@@ -121,6 +172,24 @@ def java_home() -> str:
     raise SetupError("no JDK 17 or newer was found: install one, or set JAVA_HOME")
 
 
+_TASKS = re.compile(r"\bassemble([A-Z]\w*Debug)\b")
+_NO_TASK = re.compile(r"Cannot locate tasks that match|is ambiguous in|not found in p", re.I)
+_OPEN = re.compile(r"foss|floss|oss|libre|free|fdroid|f_droid|open|vanilla|generic|github", re.I)
+
+
+def other_variant(said: str) -> str:
+    """The debug variant to take when Gradle does not know the guessed one, from the tasks it
+    lists: a demo one, else one without a store's own services, else the first."""
+    found = [v for v in dict.fromkeys(_TASKS.findall(said))
+             if not re.search(r"AndroidTest|UnitTest|Benchmark", v)]
+    if not found:
+        return ""
+    best = ([v for v in found if "demo" in v.lower()] or [v for v in found if _OPEN.search(v)]
+            or found)
+    first = str(best[0])
+    return first[0].lower() + first[1:]
+
+
 def package_of(apk: Path, sdk: Path) -> str:
     """The application id inside a built APK, read with the SDK's aapt2 (newest first)."""
     tools = sorted(sdk.glob("build-tools/*/aapt2"), key=lambda p: _version(p.parent.name),
@@ -141,24 +210,42 @@ def _version(name: str) -> tuple[int, ...]:
 
 
 def build(root: Path, module: str, name: str, sdk: Path, log: Path,
-          extra: Sequence[str] = ()) -> Apk:
-    """Run `gradlew <module>:assemble<Variant>` in `root` and return the APK. `extra`: more
-    arguments for Gradle, such as -Pname=value."""
+          extra: Sequence[str] = (), guessed: bool = False) -> Apk:
+    """`guessed`: nobody named the variant, so another one may be tried when Gradle does
+    not know it. Run `gradlew <module>:assemble<Variant>` in `root` and return the APK.
+    `extra`: more arguments for Gradle, such as -Pname=value."""
     gradlew = root / "gradlew"
     if not gradlew.exists():
         raise SetupError("the project has no Gradle wrapper (gradlew)")
-    task = f"{module}:assemble{name[:1].upper()}{name[1:]}"
     env = {**environment(), "ANDROID_HOME": str(sdk), "JAVA_HOME": java_home()}
     started = time.monotonic()
     log.parent.mkdir(parents=True, exist_ok=True)
-    with log.open("w", encoding="utf-8") as out:
-        try:
-            done = subprocess.run([str(gradlew), "--console=plain", task, *extra], cwd=root,
-                                  env=env, stdout=out, stderr=subprocess.STDOUT,
-                                  timeout=BUILD_TIMEOUT, check=False)
-        except subprocess.TimeoutExpired:
-            raise SetupError(f"{task} took longer than {BUILD_TIMEOUT // 60} min") from None
-    if done.returncode:
+
+    def gradle(*tasks: str) -> int:
+        with log.open("w", encoding="utf-8") as out:
+            try:
+                return subprocess.run([str(gradlew), "--console=plain", *tasks, *extra],
+                                      cwd=root, env=env, stdout=out,
+                                      stderr=subprocess.STDOUT, timeout=BUILD_TIMEOUT,
+                                      check=False).returncode
+            except subprocess.TimeoutExpired:
+                raise SetupError(f"{tasks[0]} took longer than {BUILD_TIMEOUT // 60} "
+                                 "min") from None
+
+    def task_of(variant_: str) -> str:
+        return f"{module}:assemble{variant_[:1].upper()}{variant_[1:]}"
+
+    task = task_of(name)
+    failed = gradle(task)
+    if failed and guessed and _NO_TASK.search(log.read_text(encoding="utf-8",
+                                                            errors="ignore")):
+        # the build file could not be read for its variants: Gradle can say them
+        gradle(f"{module}:tasks", "--all")
+        other = other_variant(log.read_text(encoding="utf-8", errors="ignore"))
+        if other and other != name:
+            name, task = other, task_of(other)
+            failed = gradle(task)
+    if failed:
         tail = log.read_text(encoding="utf-8", errors="ignore").strip().splitlines()[-15:]
         raise SetupError(f"{task} failed. Last lines of {log}:\n" + "\n".join(tail))
     return _apk(root, module, name, time.monotonic() - started)
@@ -175,7 +262,28 @@ def apk_in(outputs: Path, name: str, seconds: float) -> Apk:
         data = json.loads(meta.read_text(encoding="utf-8"))
         if data.get("variantName") != name:
             continue
-        files = [e["outputFile"] for e in data.get("elements", []) if e.get("outputFile")]
-        if files:
-            return Apk(meta.parent / files[0], data["applicationId"], name, round(seconds, 1))
+        file = _for_this_machine(data.get("elements", []))
+        if file:
+            return Apk(meta.parent / file, data["applicationId"], name, round(seconds, 1))
     raise SetupError(f"the build finished but no {name} APK was found under {outputs}")
+
+
+_ABIS = {"arm64": "arm64-v8a", "aarch64": "arm64-v8a", "x86_64": "x86_64", "amd64": "x86_64"}
+
+
+def _for_this_machine(elements: list[dict[str, Any]]) -> str:
+    """The APK an emulator on this machine can run. A project may build one per processor
+    type: the one for every type is taken first, then the one for this machine's."""
+    want = _ABIS.get(platform.machine().lower(), "arm64-v8a")
+    whole, own = "", ""
+    for e in elements:
+        file = str(e.get("outputFile") or "")
+        abis = [str(f.get("value")) for f in e.get("filters") or []
+                if f.get("filterType") == "ABI"]
+        if file and not abis:
+            whole = whole or file
+        elif file and want in abis:
+            own = own or file
+    if not whole and not own and any(e.get("outputFile") for e in elements):
+        raise SetupError(f"the build made no APK for this machine's processor type ({want})")
+    return whole or own

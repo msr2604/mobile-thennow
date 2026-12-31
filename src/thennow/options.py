@@ -22,6 +22,7 @@ class Options:
     noise: bool = True                    # record base twice to find what moves by itself
     controls: int = CONTROLS              # screens the change should not touch, to replay
     apks: tuple[Path, Path] | None = None   # built elsewhere (CI): base, head; no builds
+    state: Path | None = None             # sample data put into the app before each recording
 
     def build_tag(self, subdir: str = "") -> str:
         """What tells one build of a commit from another, for the cache: its arguments, the
@@ -42,6 +43,7 @@ class Options:
             out += [f"--{flag}", value] if value else []
         out += [] if self.noise else ["--no-noise-check"]
         out += [f"--controls={self.controls}"] if self.controls != CONTROLS else []
+        out += ["--state", str(self.state.resolve())] if self.state is not None else []
         if self.apks is not None:
             out += ["--base-apk", str(self.apks[0].resolve()),
                     "--head-apk", str(self.apks[1].resolve())]
@@ -57,7 +59,7 @@ def from_args(args: argparse.Namespace) -> Options:
     return Options(given("avd", ""), given("setup", ""), tuple(given("build_arg", [])),
                    apps.Choice(given("module", ""), given("variant", ""), given("scheme", "")),
                    not given("no_noise_check", False), given("controls", CONTROLS),
-                   _apks(args))
+                   _apks(args), given("state", None))
 
 
 def _apks(args: argparse.Namespace) -> tuple[Path, Path] | None:
@@ -99,7 +101,11 @@ def add_record_flags(cmd: argparse.ArgumentParser) -> None:
     """The flags `run` and `verify` share."""
     add_app_flags(cmd)
     cmd.add_argument("--avd", default="", help="the emulator (AVD) to start; thennow runs its "
-                     "own copy and changes nothing in it (default: `thennow`, else the first)")
+                     "own copy and changes nothing in it (default: `thennow`, else the first). "
+                     "iOS: the simulator, made when there is none of that name")
+    cmd.add_argument("--state", type=Path, metavar="FOLDER",
+                     help="sample data: the app's own files as saved by `thennow state save`, "
+                          "put back before every recording on both builds")
     cmd.add_argument("--no-noise-check", action="store_true",
                      help="record the base build once, not twice (faster; a clock or a live "
                           "feed then counts as a change)")

@@ -41,6 +41,7 @@ class Ways:
         self.searched = 0                     # model calls made by searches
         self.judge = Judge(self._llm, budget)
         self.broken: set[str] = set()         # screens whose saved path failed in this run
+        self.older: Callable[[str], str] | None = None    # a file as the build on base has it
 
     @property
     def calls(self) -> int:
@@ -78,7 +79,7 @@ class Ways:
         if journey.name in known:
             steps = [Step.from_dict(s) for s in known[journey.name]]
             failed = self.replay(session, journey.name, steps)
-            if not failed and self._still_there(session, journey):
+            if not failed and self._still_there(session, journey, side):
                 self.log(f"{journey.name}: saved path")
                 return Found(steps, "saved")
             if failed:
@@ -91,7 +92,7 @@ class Ways:
             self.log(f"{journey.name}: needs sign-in (found earlier)")
             return Found(None, "remembered", f"{why} (found in an earlier run)",
                          needs_sign_in=True)
-        goal = self._goal(session, journey)
+        goal = self._goal(session, journey, side)
         # start on the nearest screen that opens it whose saved path still works
         lead: list[Step] = []
 
@@ -137,7 +138,7 @@ class Ways:
                 self.ws.note_sign_in(app, journey.name, found.why)
         return found
 
-    def _still_there(self, session: Session, journey: Journey) -> bool:
+    def _still_there(self, session: Session, journey: Journey, side: str = "base") -> bool:
         """Does a saved path that ran lead to its screen? Asked once for each path: those
         saved by a version that did not check are looked at the first time they are used,
         and forgotten when they lead elsewhere. When it cannot be asked the path stands, as
@@ -147,7 +148,7 @@ class Ways:
             return True
         session.runner.settle()
         obs = session.runner.phone.observe(screenshot=True)
-        goal = self._goal(session, journey)
+        goal = self._goal(session, journey, side)
         judged = self.judge(describe(goal), goal.code, obs, listing(obs))
         if judged.arrived:
             self.ws.note_checked(session.app, journey.name)
@@ -158,8 +159,7 @@ class Ways:
             return False
         return True
 
-    @staticmethod
-    def _goal(session: Session, journey: Journey) -> Goal:
+    def _goal(self, session: Session, journey: Journey, side: str = "base") -> Goal:
         """The screen in words the model can match to what it sees: what its code shows."""
         texts: list[str] = []
         if session.code is not None:
@@ -169,7 +169,9 @@ class Ways:
                                 session.strings)
         return Goal(journey.name, journey.kind, journey.file, texts, journey.chain,
                     journey.openers, route=[str(t["words"]) for t in journey.route],
-                    code=code_of(session.code, journey.file, journey.name))
+                    code=code_of(session.code, journey.file, journey.name,
+                                 self.older if side != "head" else None),
+                    change=journey.change, filled=session.state is not None)
 
     @staticmethod
     def _keep_search(folder: Path, journey: Journey, goal: Goal, side: str, moves: int,

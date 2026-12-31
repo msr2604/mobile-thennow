@@ -12,6 +12,7 @@ import tarfile
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from mobile_screen_graph import SetupError
 
@@ -135,22 +136,47 @@ def has_commit(repo: Path, name: str) -> bool:
 
 def pull_request(repo: Path, number: int) -> tuple[str, str, str]:
     """(base, head, title) of pull request `number` of the repository in `repo`, asked of
-    GitHub through `gh`. For a merged one: the merge commit and the commit before it. For
-    an open one: its head and where it left the base branch. A commit the clone does not
-    have is fetched; nothing is checked out."""
+    GitHub through `gh`. For a merged one: the merge commit and the commit before the pull
+    request's first (`_before`). For an open one: its head and where it left the base
+    branch. A commit the clone does not have is fetched; nothing is checked out."""
     raw = run(gh(), "pr", "view", str(number), "--json",
-              "baseRefOid,headRefOid,mergeCommit,title", cwd=repo)
+              "baseRefOid,headRefOid,mergeCommit,title,commits,files", cwd=repo)
     data = json.loads(raw)
     title = str(data.get("title") or "")
     merged = (data.get("mergeCommit") or {}).get("oid")
     if merged:
         _need(repo, merged, number, parent=True)
-        return resolve(repo, f"{merged}^1"), merged, title
+        return _before(repo, merged, number, data), merged, title
     head, base = str(data["headRefOid"]), str(data["baseRefOid"])
     _need(repo, head, number)
     _need(repo, base, number)
     fork = run("git", "merge-base", base, head, cwd=repo).strip()
     return fork, head, title
+
+
+def _before(repo: Path, merged: str, number: int, data: dict[str, Any]) -> str:
+    """The commit a merged pull request started from. A merge commit and a squashed one have
+    it as their first parent. A rebased pull request left all its commits on the branch, and
+    the last one's parent is the pull request's own second-last commit: then it is as many
+    commits back as the pull request has. The two are told apart by the files: what lies
+    between the base and the merge must hold every file the pull request changed."""
+    base = resolve(repo, f"{merged}^1")
+    count = len(data.get("commits") or [])
+    wanted = {str(f.get("path")) for f in data.get("files") or []}
+    if count < 2 or not wanted or has_commit(repo, f"{merged}^2"):
+        return base
+
+    def holds(commit: str) -> bool:
+        changed = run("git", "diff", "--name-only", "--no-renames", commit, merged, cwd=repo)
+        return wanted <= set(changed.splitlines())
+
+    if holds(base):
+        return base
+    if not has_commit(repo, f"{merged}~{count}"):
+        run("git", "fetch", "--quiet", f"--depth={count + 1}", "origin", merged, cwd=repo)
+    if has_commit(repo, f"{merged}~{count}") and holds(f"{merged}~{count}"):
+        return resolve(repo, f"{merged}~{count}")
+    return base
 
 
 def from_fork(repo: Path, number: int) -> bool:

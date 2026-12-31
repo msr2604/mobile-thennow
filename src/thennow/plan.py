@@ -37,7 +37,6 @@ from thennow.surfaces import SCREEN
 DIFF_CHARS = 100_000        # a longer diff is cut, and then "no change" is not believed
 MOST = 5                    # screens asked for
 TAPS = 8                    # taps kept of one way
-NAMES = 250                 # of the app's known screens, shown as the names to use
 _NOISE = ("*.lock", "*lock.json", "*-lock.yaml", "*.lockfile", "*.svg", "*.snap", "*.pbxproj")
 
 _SYSTEM = """\
@@ -64,8 +63,7 @@ _SCHEMA: dict[str, Any] = {
             "type": "object", "additionalProperties": False,
             "required": ["name", "file", "why", "taps", "needs_account"],
             "properties": {
-                "name": {"type": "string", "description": "from the list of known screens when "
-                                                          "it is there, else its class name"},
+                "name": {"type": "string", "description": "its class or function name in the code"},
                 "file": {"type": "string", "description": "where the screen is defined"},
                 "why": {"type": "string", "description": "what a user sees change, in under 15 "
                                                          "plain words"},
@@ -103,17 +101,21 @@ class CodeLLM(Claude):
         return cmd
 
 
-def read(llm: LLM, report: Report, repo: Path, subdir: str = "") -> Reading:
-    """Ask Claude about the change `report` is for. Raises LLMError or ConfigError."""
+def read(llm: LLM, report: Report, repo: Path, subdir: str = "", filled: bool = False
+         ) -> Reading:
+    """Ask Claude about the change `report` is for. Raises LLMError or ConfigError. It is
+    not shown the finder's list of screens: with the list it picked worse (it chose from the
+    list instead of reading on), and `merge` matches the names anyway. `filled`: the app is
+    recorded with sample data in it."""
     diff = gitio.run("git", "diff", "--no-color", "--no-ext-diff", "-M", report.base, report.head,
                      "--", ".", *(f":(exclude,glob)**/{n}" for n in _NOISE), cwd=repo)
-    known = ", ".join(report.screens[:NAMES]) or "(none were found)"
     where = f"The app is in the folder {subdir}.\n" if subdir else ""
     cut = len(diff) > DIFF_CHARS
     request = Request(
         system=_SYSTEM, schema=_SCHEMA,
         prompt=f"A {report.framework} app on {report.platform}.\n{where}"
-               f"Known screens, by their names in the code: {known}\n\n"
+               + ("The app is recorded with sample data in it, past its first-launch pages: "
+                  "leave those out of the taps.\n\n" if filled else "\n")
                + ("The diff is long and is cut here; read the files it names.\n" if cut else "")
                + f"DIFF\n{diff[:DIFF_CHARS]}")
     data = ask_with_retry(llm, request).data

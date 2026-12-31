@@ -12,6 +12,7 @@ it is told, built once with Xcode into ~/.cache/journey-walker. No real iPhone i
 
 import contextlib
 import fcntl
+import fnmatch
 import json
 import plistlib
 import re
@@ -28,7 +29,7 @@ from journey_core.errors import ConfigError, DeviceError
 from journey_walker.device.ios import IOSDevice
 from mobile_screen_graph import SetupError
 
-from thennow import slow
+from thennow import sample, slow
 
 NAME = "thennow"
 BOOT_SECONDS = round(slow.wait(240))
@@ -166,6 +167,39 @@ class Simulator:
         self.uninstall(bundle_id)
         self.install(app)
 
+    # ---- sample data (sample.py) ----------------------------------------------------------
+    def _containers(self, bundle_id: str) -> dict[str, Path]:
+        """The app's own folders on this machine: its data, and one for each app group."""
+        def of(kind: str) -> str:
+            return simctl("get_app_container", self.udid, bundle_id, kind).decode().strip()
+
+        out = {"data": Path(of("data"))}
+        with contextlib.suppress(DeviceError):           # an app without groups
+            for line in of("groups").splitlines():
+                group, _, path = line.partition("\t")
+                if path:
+                    out[f"groups/{group.strip()}"] = Path(path.strip())
+        return out
+
+    def restore(self, bundle_id: str, state: Path) -> None:
+        """Put saved files into the app that was just installed, before it starts."""
+        sample.check(state, "ios", bundle_id)
+        for name, folder in self._containers(bundle_id).items():
+            if (state / name).is_dir():
+                shutil.copytree(state / name, folder, dirs_exist_ok=True, symlinks=True)
+
+    def save(self, bundle_id: str, state: Path) -> None:
+        """Save the app's files as they are now. The app is stopped first; its settings are
+        written a moment after it goes to the background."""
+        with contextlib.suppress(DeviceError):
+            simctl("launch", self.udid, "com.apple.Preferences", timeout=60)
+        self._sleep(3.0)
+        with contextlib.suppress(DeviceError):
+            simctl("terminate", self.udid, bundle_id, timeout=30)
+        for name, folder in self._containers(bundle_id).items():
+            shutil.rmtree(state / name, ignore_errors=True)
+            shutil.copytree(folder, state / name, symlinks=True, ignore=_left_out(folder))
+
     def launch(self, bundle_id: str) -> None:
         simctl("launch", self.udid, bundle_id, timeout=120)
 
@@ -233,6 +267,15 @@ class Simulator:
             with contextlib.suppress(OSError):
                 shutil.rmtree(self._video.parent, ignore_errors=True)
             self._video = None
+
+
+def _left_out(top: Path) -> Callable[[str, list[str]], set[str]]:
+    def leave(folder: str, names: list[str]) -> set[str]:
+        here = Path(folder).relative_to(top)
+        return {n for n in names
+                if any(fnmatch.fnmatch(str(here / n), s) for s in sample.SKIP_IOS)}
+
+    return leave
 
 
 def _bundle_id(app: Path) -> str:
